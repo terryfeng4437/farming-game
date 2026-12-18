@@ -1,0 +1,445 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>悠然田园 · Cozy Low-Poly Farm</title>
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game-canvas"></canvas>
+
+      <!-- Loading overlay -->
+      <div id="loading-overlay" class="loading-overlay">
+        <div class="loading-card">
+          <div class="loading-title" data-i18n="loading.title">🌾 悠然田园</div>
+          <div class="loading-subtitle" id="loading-text" data-i18n="loading.init">正在整理农具与素材...</div>
+          <div class="loading-bar-track">
+            <div class="loading-bar-fill" id="loading-bar"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Day transition overlay -->
+      <div id="day-transition" class="day-transition" aria-hidden="true">
+        <div class="day-transition-text" id="day-transition-text"></div>
+      </div>
+
+      <!-- Floating world notifications -->
+      <div id="floating-texts" class="floating-texts"></div>
+
+      <!-- Top HUD -->
+      <header class="top-hud">
+        <div class="hud-left">
+          <div class="wood-pill stat-pill time-pill" data-i18n-title="hud.timeTitle">
+            <span class="pill-icon" id="hud-time-icon">🌅</span>
+            <strong id="hud-day-text">第 1 天</strong>
+            <span class="res-divider">·</span>
+            <strong id="hud-time">06:00</strong>
+            <button id="btn-time-skip" class="mini-time-btn" type="button" data-i18n-title="hud.timeSkipTitle">+2h</button>
+          </div>
+          <div class="wood-pill stat-pill gold-pill" id="hud-gold-pill" data-i18n-title="hud.goldTitle">
+            <span class="pill-icon">🪙</span>
+            <strong id="hud-gold">100</strong>
+            <span class="pill-unit">G</span>
+          </div>
+          <div class="wood-pill stamina-pill" id="hud-stamina-pill" data-i18n-title="hud.staminaTitle">
+            <span class="pill-icon">⚡</span>
+            <div class="stamina-bar-track">
+              <div id="hud-stamina-fill" class="stamina-bar-fill" style="width: 100%"></div>
+            </div>
+            <strong id="hud-stamina-text">140/140</strong>
+          </div>
+          <div class="wood-pill stat-pill water-pill" id="hud-water-pill" data-i18n-title="hud.waterTitle">
+            <span class="pill-icon">💧</span>
+            <strong id="hud-water">20/20</strong>
+          </div>
+          <div class="wood-pill stat-pill resource-pill" id="hud-resource-pill" data-i18n-title="hud.resourcesTitle">
+            <span>🪵<strong id="hud-wood">0</strong></span>
+            <span class="res-divider">·</span>
+            <span>🪨<strong id="hud-stone">0</strong></span>
+            <span class="res-divider">·</span>
+            <span>🥚<strong id="hud-egg">0</strong></span>
+            <span class="res-divider">·</span>
+            <span>🥛<strong id="hud-milk">0</strong></span>
+          </div>
+          <div class="wood-pill stat-pill cozy-pill hidden" id="hud-cozy-pill" data-i18n-title="hud.cozyTitle">
+            <span class="pill-icon">💖</span>
+            <span class="pill-label" data-i18n="hud.cozy">温馨度</span>
+            <strong id="hud-cozy">40</strong>
+          </div>
+        </div>
+
+        <div class="hud-right">
+          <button id="btn-bag" class="wood-btn bag-btn" type="button">
+            <span>🎒</span> <span data-i18n="hud.btnBag">背包</span>
+          </button>
+          <button id="btn-orders" class="wood-btn orders-btn" type="button">
+            <span>📮</span> <span data-i18n="hud.btnOrders">订单</span>
+            <span id="hud-orders-badge" class="btn-badge">2</span>
+          </button>
+          <button id="btn-craft" class="wood-btn craft-btn" type="button">
+            <span>🔨</span> <span data-i18n="hud.btnCraft">工作台</span>
+          </button>
+          <button id="btn-shop" class="wood-btn shop-btn" type="button">
+            <span>🏪</span> <span data-i18n="hud.btnShop">商店</span>
+          </button>
+          <button id="btn-sleep" class="wood-btn sleep-btn" type="button">
+            <span>🌙</span> <span data-i18n="hud.btnSleep">下一天</span>
+          </button>
+          <button id="btn-mute" class="wood-btn icon-btn" type="button" data-i18n-title="hud.btnMuteTitle">
+            🔊
+          </button>
+          <button id="btn-settings" class="wood-btn icon-btn" type="button" data-i18n-title="hud.btnSettingsTitle">
+            ⚙️
+          </button>
+        </div>
+      </header>
+
+      <!-- Context prompt -->
+      <div id="context-hint" class="context-hint hidden"></div>
+
+      <!-- Top-Right 2D Mini-map -->
+      <div id="minimap-wrap" class="minimap-wrap" data-i18n-title="hud.minimapTitle">
+        <canvas id="minimap-canvas" width="144" height="144"></canvas>
+        <div class="minimap-caption" id="minimap-region-name">🏡 中央农场</div>
+      </div>
+
+      <!-- Controls Legend -->
+      <div class="controls-legend">
+        <span><b data-i18n="legend.move">WASD / 方向键</b> <span data-i18n="legend.moveDesc">移动</span></span>
+        <span><b data-i18n="legend.action">左键 / 空格</b> <span data-i18n="legend.actionDesc">农活 · 采集 · 互动</span></span>
+        <span><b data-i18n="legend.interact">E</b> <span data-i18n="legend.interactDesc">对话 · 进出门 · 工作台</span></span>
+        <span data-i18n="legend.extra">B 背包/装修 · R 旋转 · T 快进 · Esc 设置</span>
+      </div>
+
+      <!-- Bottom Hotbar -->
+      <nav class="hotbar" id="hotbar" aria-label="Hotbar"></nav>
+
+      <!-- Indoor Decorate Mode Furniture Bar -->
+      <div id="decorate-bar" class="decorate-bar hidden">
+        <div class="decorate-banner">
+          <span data-i18n="indoor.banner">🎨 装修模式 · 左键放置 · R 旋转 90° · 右键收回家具 · B/ESC 退出</span>
+          <button id="btn-decorate-shop" class="mini-time-btn" type="button" data-i18n="indoor.buyMore">🪑 购买更多家具</button>
+        </div>
+        <div id="decorate-slots" class="decorate-slots"></div>
+      </div>
+
+      <!-- Indoor Bottom-Right Controls -->
+      <div id="indoor-controls" class="indoor-controls hidden">
+        <button id="btn-indoor-catalog" class="wood-btn craft-btn" type="button">
+          <span>🪑</span> <span data-i18n="indoor.catalogBtn">邮购家具目录</span>
+        </button>
+        <button id="btn-decorate-toggle" class="wood-btn decorate-btn" type="button">
+          <span>🎨</span> <span id="btn-decorate-label" data-i18n="indoor.decorateEnter">装修模式 (B)</span>
+        </button>
+      </div>
+
+      <!-- Market Shop Modal -->
+      <div id="shop-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+        <div class="shop-dialog">
+          <div class="shop-header">
+            <div class="shop-title-wrap">
+              <span class="shop-badge">🏪</span>
+              <div>
+                <h2 data-i18n="shop.title">乡村集市摊位</h2>
+                <p class="shop-sub" data-i18n="shop.sub">买种子、卖作物/蛋奶/料理、选购家具目录</p>
+              </div>
+            </div>
+            <div class="shop-header-right">
+              <div class="shop-gold-display">🪙 <span id="shop-gold">100</span> G</div>
+              <button id="btn-shop-close" class="close-btn" type="button" aria-label="Close">✕</button>
+            </div>
+          </div>
+
+          <div class="shop-tabs">
+            <button id="tab-buy" class="shop-tab active" type="button" data-i18n="shop.tabBuy">🌱 购买种子</button>
+            <button id="tab-sell" class="shop-tab" type="button" data-i18n="shop.tabSell">🧺 出售收成</button>
+            <button id="tab-furniture" class="shop-tab" type="button" data-i18n="shop.tabFurniture">🪑 家具目录</button>
+          </div>
+
+          <div id="shop-buy-panel" class="shop-panel">
+            <div id="shop-buy-list" class="shop-grid"></div>
+          </div>
+
+          <div id="shop-sell-panel" class="shop-panel hidden">
+            <div class="sell-summary-bar">
+              <div id="sell-summary-text"></div>
+              <button id="btn-sell-all" class="action-btn primary-btn" type="button" data-i18n="shop.sellAll">一键全部卖出</button>
+            </div>
+            <div id="shop-sell-list" class="shop-grid"></div>
+          </div>
+
+          <div id="shop-furniture-panel" class="shop-panel hidden">
+            <div class="sell-summary-bar">
+              <div id="furniture-cozy-summary"></div>
+            </div>
+            <div id="shop-furniture-list" class="shop-grid"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Workbench Crafting & Upgrade Modal -->
+      <div id="craft-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+        <div class="shop-dialog craft-dialog">
+          <div class="shop-header craft-header">
+            <div class="shop-title-wrap">
+              <span class="shop-badge">🔨</span>
+              <div>
+                <h2 data-i18n="craft.title">农舍木工与锻造台</h2>
+                <p class="shop-sub" data-i18n="craft.sub">升级趁手农具、打造酿造设施、扩建肥沃良田</p>
+              </div>
+            </div>
+            <div class="shop-header-right">
+              <div class="craft-resources-bar">
+                <span>🪵 <b id="craft-wood">0</b></span>
+                <span>🪨 <b id="craft-stone">0</b></span>
+                <span class="gold-text">🪙 <b id="craft-gold">100</b>G</span>
+              </div>
+              <button id="btn-craft-close" class="close-btn" type="button" aria-label="Close">✕</button>
+            </div>
+          </div>
+
+          <div class="shop-tabs">
+            <button id="tab-craft-upgrade" class="shop-tab active" type="button" data-i18n="craft.tabUpgrade">⚒️ 工具升级</button>
+            <button id="tab-craft-facility" class="shop-tab" type="button" data-i18n="craft.tabFacility">🏗️ 农场设施</button>
+          </div>
+
+          <div id="craft-upgrade-panel" class="shop-panel">
+            <div id="craft-upgrade-list" class="shop-grid"></div>
+          </div>
+
+          <div id="craft-facility-panel" class="shop-panel hidden">
+            <div id="craft-facility-list" class="shop-grid"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Campfire Cooking Modal -->
+      <div id="cook-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+        <div class="shop-dialog">
+          <div class="shop-header cook-header">
+            <div class="shop-title-wrap">
+              <span class="shop-badge">🍲</span>
+              <div>
+                <h2 data-i18n="cook.title">篝火食谱烹饪</h2>
+                <p class="shop-sub" data-i18n="cook.sub">把新鲜蔬果、蛋奶与河鱼做成美味料理：吃掉回体力，或高价卖出！</p>
+              </div>
+            </div>
+            <div class="shop-header-right">
+              <div class="craft-resources-bar">
+                <span>⚡ <b id="cook-stamina">100/100</b></span>
+              </div>
+              <button id="btn-cook-close" class="close-btn" type="button" aria-label="Close">✕</button>
+            </div>
+          </div>
+          <div class="shop-panel">
+            <div id="cook-recipe-list" class="shop-grid"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Daily Orders Mailbox Modal -->
+      <div id="orders-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+        <div class="shop-dialog">
+          <div class="shop-header orders-header">
+            <div class="shop-title-wrap">
+              <span class="shop-badge">📮</span>
+              <div>
+                <h2 data-i18n="orders.title">村口信箱 · 每日订单</h2>
+                <p class="shop-sub" data-i18n="orders.sub">每天刷新 2 份村民委托，交付可获比集市更丰厚的金币奖励</p>
+              </div>
+            </div>
+            <div class="shop-header-right">
+              <div class="shop-gold-display">🪙 <span id="orders-gold">100</span> G</div>
+              <button id="btn-orders-close" class="close-btn" type="button" aria-label="Close">✕</button>
+            </div>
+          </div>
+          <div class="shop-panel">
+            <div id="orders-list" class="orders-list"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Backpack Modal -->
+      <div id="bag-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+        <div class="shop-dialog">
+          <div class="shop-header bag-header">
+            <div class="shop-title-wrap">
+              <span class="shop-badge">🎒</span>
+              <div>
+                <h2 data-i18n="bag.title">农夫背包 · 料理与物资</h2>
+                <p class="shop-sub" data-i18n="bag.sub">随时点击料理食用回复体力，或去集市摊位与信箱换取金币</p>
+              </div>
+            </div>
+            <div class="shop-header-right">
+              <div class="craft-resources-bar">
+                <span>⚡ <b id="bag-stamina">100/100</b></span>
+              </div>
+              <button id="btn-bag-close" class="close-btn" type="button" aria-label="Close">✕</button>
+            </div>
+          </div>
+          <div class="shop-panel">
+            <div class="bag-section-title" data-i18n="bag.dishesTitle">🍽️ 已烹饪料理（点击即可食用回体力）</div>
+            <div id="bag-dishes-list" class="shop-grid"></div>
+            <div class="bag-section-title" style="margin-top: 16px" data-i18n="bag.itemsTitle">🧺 食材与农产库存</div>
+            <div id="bag-items-list" class="bag-chips-grid"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Fishing Mini-game Modal -->
+      <div id="fishing-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+        <div class="shop-dialog fishing-dialog">
+          <div class="shop-header fishing-header">
+            <div class="shop-title-wrap">
+              <span class="shop-badge">🎣</span>
+              <div>
+                <h2 data-i18n="fish.title">夕阳湖畔垂钓</h2>
+                <p class="shop-sub" id="fishing-subtitle"></p>
+              </div>
+            </div>
+            <button id="btn-fishing-close" class="close-btn" type="button" aria-label="Close">✕</button>
+          </div>
+          <div class="fishing-body">
+            <div class="fishing-track" id="fishing-track">
+              <div class="fishing-zone" id="fishing-zone"></div>
+              <div class="fishing-bobber" id="fishing-bobber"></div>
+            </div>
+            <button id="btn-fishing-catch" class="wood-btn shop-btn fishing-catch-btn" type="button" data-i18n="fish.btnCatch">
+              🎣 收杆！(空格)
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Signpost Fast-Travel Modal -->
+      <div id="travel-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+        <div class="shop-dialog travel-dialog">
+          <div class="shop-header">
+            <div class="shop-title-wrap">
+              <span class="shop-badge">🪧</span>
+              <div>
+                <h2 data-i18n="travel.title">乡村木路牌 · 快速传送</h2>
+                <p class="shop-sub" data-i18n="travel.sub">选择目的地，瞬间前往四大区域入口</p>
+              </div>
+            </div>
+            <button id="btn-travel-close" class="close-btn" type="button" aria-label="Close">✕</button>
+          </div>
+          <div class="shop-panel">
+            <div class="travel-grid" id="travel-grid"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- NPC Chat Dialog Modal -->
+      <div id="npc-chat-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+        <div class="shop-dialog npc-dialog">
+          <div class="shop-header">
+            <div class="shop-title-wrap">
+              <span class="shop-badge" id="npc-chat-icon">👴</span>
+              <div>
+                <h2 id="npc-chat-name"></h2>
+                <p class="shop-sub" data-i18n="npc.townSub">乡村小镇广场</p>
+              </div>
+            </div>
+            <button id="btn-npc-close" class="close-btn" type="button" aria-label="Close">✕</button>
+          </div>
+          <div class="npc-chat-body">
+            <p id="npc-chat-text" class="npc-chat-text"></p>
+            <div style="text-align: right; margin-top: 14px">
+              <button id="btn-npc-ok" class="action-btn primary-btn" type="button" data-i18n="npc.thanks">谢谢村长！</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Settings Modal -->
+      <div id="settings-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+        <div class="shop-dialog settings-dialog">
+          <div class="shop-header settings-header">
+            <div class="shop-title-wrap">
+              <span class="shop-badge">⚙️</span>
+              <div>
+                <h2 data-i18n="settings.title">游戏设置</h2>
+                <p class="shop-sub" data-i18n="settings.sub">语言、音效、画面与存档偏好</p>
+              </div>
+            </div>
+            <button id="btn-settings-close" class="close-btn" type="button" aria-label="Close">✕</button>
+          </div>
+
+          <div class="shop-panel settings-body">
+            <!-- Language -->
+            <section class="settings-section">
+              <h3 data-i18n="settings.secLang">🌐 语言 (Language / Sprache)</h3>
+              <div class="lang-btn-row">
+                <button type="button" class="lang-btn" data-lang="zh">🇨🇳 简体中文</button>
+                <button type="button" class="lang-btn" data-lang="en">🇬🇧 English</button>
+                <button type="button" class="lang-btn" data-lang="de">🇩🇪 Deutsch</button>
+              </div>
+            </section>
+
+            <!-- Audio -->
+            <section class="settings-section">
+              <h3 data-i18n="settings.secAudio">🔊 音频设置</h3>
+              <div class="settings-row">
+                <label for="setting-volume" data-i18n="settings.sfxVolume">音效音量</label>
+                <div class="slider-wrap">
+                  <input id="setting-volume" type="range" min="0" max="100" step="5" value="80" />
+                  <strong id="setting-volume-val">80%</strong>
+                </div>
+              </div>
+              <div class="settings-row">
+                <span data-i18n="settings.muteAll">静音总开关</span>
+                <button id="setting-mute-toggle" type="button" class="toggle-pill">关闭</button>
+              </div>
+            </section>
+
+            <!-- Graphics & Display -->
+            <section class="settings-section">
+              <h3 data-i18n="settings.secGraphics">🖥️ 画面与显示</h3>
+              <div class="settings-row">
+                <span data-i18n="settings.shadows">实时阴影（关闭可省电/提帧）</span>
+                <button id="setting-shadows-toggle" type="button" class="toggle-pill active">开启</button>
+              </div>
+              <div class="settings-row">
+                <span data-i18n="settings.minimap">显示右上角小地图</span>
+                <button id="setting-minimap-toggle" type="button" class="toggle-pill active">开启</button>
+              </div>
+              <div class="settings-row">
+                <span data-i18n="settings.worldLabels">显示场景内交互气泡/浮标</span>
+                <button id="setting-labels-toggle" type="button" class="toggle-pill active">开启</button>
+              </div>
+            </section>
+
+            <!-- Controls -->
+            <section class="settings-section">
+              <h3 data-i18n="settings.secControls">⌨️ 操作说明</h3>
+              <ul class="controls-list">
+                <li data-i18n="settings.ctrl1">WASD / 方向键：移动农夫</li>
+                <li data-i18n="settings.ctrl2">鼠标左键 / 空格：翻土、浇水、采集、互动</li>
+                <li data-i18n="settings.ctrl3">E：对话、进出家门、工作台、篝火、信箱、钓鱼</li>
+                <li data-i18n="settings.ctrl4">1–9, 0：切换农具与种子 · B：背包 / 室内装修</li>
+                <li data-i18n="settings.ctrl5">R：装修旋转家具 · T：快进 2 小时 · Esc：设置</li>
+              </ul>
+            </section>
+
+            <!-- Save Data -->
+            <section class="settings-section">
+              <h3 data-i18n="settings.secSave">💾 存档管理</h3>
+              <div class="save-actions-row">
+                <button id="btn-save-now" type="button" class="action-btn primary-btn" data-i18n="settings.saveNow">💾 立即保存</button>
+                <button id="btn-reset-save" type="button" class="action-btn danger-action-btn" data-i18n="settings.resetSave">↺ 重置游戏进度</button>
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+
+      <!-- Toast message -->
+      <div id="toast" class="toast hidden"></div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,685 @@
+import * as THREE from 'three';
+import { CROPS, getCropStageInfo, type CropId } from '../config/crops';
+import { AssetManager } from '../core/AssetManager';
+import type { FeedbackSystem } from '../systems/FeedbackSystem';
+
+export type PlotState = 'EMPTY' | 'TILLED' | 'PLANTED';
+
+export interface SerializedPlot {
+  col: number;
+  row: number;
+  state: PlotState;
+  cropId: CropId | null;
+  daysGrown: number;
+  watered: boolean;
+}
+
+export interface FarmPlot {
+  index: number;
+  /** Signed coordinates: 0..5 = original 6x6 inner field; -1 and 6 = expanded 8x8 outer ring */
+  col: number;
+  row: number;
+  isOuterRing: boolean;
+  active: boolean;
+  center: THREE.Vector3;
+  state: PlotState;
+  cropId: CropId | null;
+  daysGrown: number;
+  watered: boolean;
+  hitMesh: THREE.Mesh;
+  soilMesh: THREE.Group | null;
+  soilOriginalColors: Map<THREE.Material, THREE.Color>;
+  cropMesh: THREE.Group | null;
+  matureBeacon: THREE.Group | null;
+}
+
+interface Particle {
+  mesh: THREE.Mesh;
+  velocity: THREE.Vector3;
+  life: number;
+  maxLife: number;
+}
+
+export class FarmGrid {
+  public static readonly BASE_SIZE = 6;
+  public static readonly EXPANDED_SIZE = 8;
+  public static readonly TILE_SIZE = 2.0;
+
+  public readonly group = new THREE.Group();
+  public readonly plots: FarmPlot[] = [];
+  public hitMeshes: THREE.Mesh[] = [];
+
+  private readonly assetManager: AssetManager;
+  private readonly feedback: FeedbackSystem | null;
+  private readonly borderGroup = new THREE.Group();
+  private readonly hoverFrames: THREE.Group[] = [];
+  private readonly particleGroup = new THREE.Group();
+  private readonly particles: Particle[] = [];
+  private hoveredPlots: FarmPlot[] = [];
+  private expanded = false;
+  private elapsed = 0;
+
+  private readonly waterDropGeo = new THREE.SphereGeometry(0.065, 6, 6);
+  private readonly waterDropMat = new THREE.MeshStandardMaterial({
+    color: 0x55c4ff,
+    emissive: 0x197bbd,
+    emissiveIntensity: 0.25,
+    roughness: 0.2,
+  });
+  private readonly dirtPuffGeo = new THREE.DodecahedronGeometry(0.075, 0);
+  private readonly dirtPuffMat = new THREE.MeshStandardMaterial({
+    color: 0x9b6b43,
+    roughness: 0.95,
+  });
+  private readonly harvestSparkGeo = new THREE.OctahedronGeometry(0.08, 0);
+  private readonly harvestSparkMat = new THREE.MeshStandardMaterial({
+    color: 0xffe066,
+    emissive: 0xf4a922,
+    emissiveIntensity: 0.55,
+    roughness: 0.25,
+  });
+
+  constructor(assetManager: AssetManager, feedback?: FeedbackSystem) {
+    this.assetManager = assetManager;
+    this.feedback = feedback ?? null;
+    this.group.name = 'FarmGrid';
+    this.group.add(this.borderGroup);
+    this.group.add(this.particleGroup);
+
+    this.createPlots();
+    this.rebuildFieldBorder();
+
+    // Support up to 3 simultaneous hover frames (for Lv.2 Hoe 1x3 tilling preview)
+    for (let i = 0; i < 3; i++) {
+      const frame = this.createHoverFrame();
+      frame.visible = false;
+      this.hoverFrames.push(frame);
+      this.group.add(frame);
+    }
+  }
+
+  public isExpanded(): boolean {
+    return this.expanded;
+  }
+
+  public setExpanded(nextExpanded: boolean, celebrate = false): void {
+    if (this.expanded === nextExpanded) return;
+    this.expanded = nextExpanded;
+    for (const plot of this.plots) {
+      plot.active = !plot.isOuterRing || this.expanded;
+      plot.hitMesh.visible = plot.active;
+      if (celebrate && plot.isOuterRing && plot.active) {
+        this.spawnBurst(plot.center, 'harvest', 3);
+      }
+    }
+    this.rebuildHitMeshes();
+    this.rebuildFieldBorder();
+  }
+
+  private rebuildFieldBorder(): void {
+    while (this.borderGroup.children.length > 0) {
+      this.borderGroup.remove(this.borderGroup.children[0]);
+    }
+
+    const dim = this.expanded ? FarmGrid.EXPANDED_SIZE : FarmGrid.BASE_SIZE;
+    const totalW = dim * FarmGrid.TILE_SIZE;
+    const totalH = dim * FarmGrid.TILE_SIZE;
+
+    const pad = 0.25;
+    const bedGeo = new THREE.PlaneGeometry(totalW + pad * 2, totalH + pad * 2);
+    const bedMat = new THREE.MeshStandardMaterial({
+      color: 0x72ac4e,
+      roughness: 0.96,
+      metalness: 0,
+    });
+    const bed = new THREE.Mesh(bedGeo, bedMat);
+    bed.rotation.x = -Math.PI / 2;
+    bed.position.y = 0.012;
+    bed.receiveShadow = true;
+    this.borderGroup.add(bed);
+
+    const linePoints: THREE.Vector3[] = [];
+    const halfW = totalW / 2;
+    const halfH = totalH / 2;
+    const y = 0.025;
+    for (let c = 0; c <= dim; c++) {
+      const x = -halfW + c * FarmGrid.TILE_SIZE;
+      linePoints.push(new THREE.Vector3(x, y, -halfH), new THREE.Vector3(x, y, halfH));
+    }
+    for (let r = 0; r <= dim; r++) {
+      const z = -halfH + r * FarmGrid.TILE_SIZE;
+      linePoints.push(new THREE.Vector3(-halfW, y, z), new THREE.Vector3(halfW, y, z));
+    }
+    const lineGeo = new THREE.BufferGeometry().setFromPoints(linePoints);
+    const lineMat = new THREE.LineBasicMaterial({
+      color: 0xb7df8c,
+      transparent: true,
+      opacity: 0.48,
+    });
+    const gridLines = new THREE.LineSegments(lineGeo, lineMat);
+    this.borderGroup.add(gridLines);
+  }
+
+  private createPlots(): void {
+    const hitGeo = new THREE.PlaneGeometry(FarmGrid.TILE_SIZE * 0.98, FarmGrid.TILE_SIZE * 0.98);
+    const hitMat = new THREE.MeshBasicMaterial({
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    });
+
+    // Coordinates -1..6 so 0..5 matches original 6x6 coordinates identically!
+    let index = 0;
+    for (let row = -1; row <= 6; row++) {
+      for (let col = -1; col <= 6; col++) {
+        const x = (col - 2.5) * FarmGrid.TILE_SIZE;
+        const z = (row - 2.5) * FarmGrid.TILE_SIZE;
+        const center = new THREE.Vector3(x, 0, z);
+        const isOuterRing = col < 0 || col > 5 || row < 0 || row > 5;
+        const active = !isOuterRing;
+
+        const hitMesh = new THREE.Mesh(hitGeo, hitMat);
+        hitMesh.rotation.x = -Math.PI / 2;
+        hitMesh.position.set(x, 0.03, z);
+        hitMesh.visible = active;
+        hitMesh.userData.plotIndex = index;
+        this.group.add(hitMesh);
+
+        this.plots.push({
+          index,
+          col,
+          row,
+          isOuterRing,
+          active,
+          center,
+          state: 'EMPTY',
+          cropId: null,
+          daysGrown: 0,
+          watered: false,
+          hitMesh,
+          soilMesh: null,
+          soilOriginalColors: new Map(),
+          cropMesh: null,
+          matureBeacon: null,
+        });
+        index++;
+      }
+    }
+
+    this.rebuildHitMeshes();
+  }
+
+  private rebuildHitMeshes(): void {
+    this.hitMeshes = this.plots.filter((p) => p.active).map((p) => p.hitMesh);
+  }
+
+  private createHoverFrame(): THREE.Group {
+    const frame = new THREE.Group();
+    const s = FarmGrid.TILE_SIZE * 0.95;
+    const thick = 0.09;
+    const barMat = new THREE.MeshBasicMaterial({
+      color: 0xfff08a,
+      transparent: true,
+      opacity: 0.92,
+    });
+
+    const top = new THREE.Mesh(new THREE.BoxGeometry(s, 0.04, thick), barMat);
+    top.position.set(0, 0.09, -s / 2);
+    const bottom = new THREE.Mesh(new THREE.BoxGeometry(s, 0.04, thick), barMat);
+    bottom.position.set(0, 0.09, s / 2);
+    const left = new THREE.Mesh(new THREE.BoxGeometry(thick, 0.04, s), barMat);
+    left.position.set(-s / 2, 0.09, 0);
+    const right = new THREE.Mesh(new THREE.BoxGeometry(thick, 0.04, s), barMat);
+    right.position.set(s / 2, 0.09, 0);
+
+    const fill = new THREE.Mesh(
+      new THREE.PlaneGeometry(s - thick, s - thick),
+      new THREE.MeshBasicMaterial({
+        color: 0xfff5a8,
+        transparent: true,
+        opacity: 0.16,
+        depthWrite: false,
+      })
+    );
+    fill.rotation.x = -Math.PI / 2;
+    fill.position.y = 0.06;
+
+    frame.add(top, bottom, left, right, fill);
+    return frame;
+  }
+
+  public setHoveredPlots(plots: FarmPlot[]): void {
+    this.hoveredPlots = plots.filter((p) => p.active);
+    for (let i = 0; i < this.hoverFrames.length; i++) {
+      const frame = this.hoverFrames[i];
+      const plot = this.hoveredPlots[i];
+      if (!plot) {
+        frame.visible = false;
+      } else {
+        frame.visible = true;
+        frame.position.set(plot.center.x, 0, plot.center.z);
+      }
+    }
+  }
+
+  public setHoveredPlot(plot: FarmPlot | null): void {
+    this.setHoveredPlots(plot ? [plot] : []);
+  }
+
+  public getPlotByIndex(index: number): FarmPlot | null {
+    const plot = this.plots[index] ?? null;
+    return plot && plot.active ? plot : null;
+  }
+
+  public getPlotByCoord(col: number, row: number): FarmPlot | null {
+    const plot = this.plots.find((p) => p.col === col && p.row === row && p.active);
+    return plot ?? null;
+  }
+
+  public getPlotAtWorldPos(x: number, z: number): FarmPlot | null {
+    const minCoord = this.expanded ? -1 : 0;
+    const maxCoord = this.expanded ? 6 : 5;
+    const col = Math.floor(x / FarmGrid.TILE_SIZE + 3);
+    const row = Math.floor(z / FarmGrid.TILE_SIZE + 3);
+    if (col < minCoord || col > maxCoord || row < minCoord || row > maxCoord) {
+      return null;
+    }
+    return this.getPlotByCoord(col, row);
+  }
+
+  /**
+   * Returns a 1x3 line of active plots forward from `anchor` along the dominant cardinal direction
+   * of `facingYaw` (used for Lv.2 Upgraded Hoe).
+   */
+  public getForwardStrip1x3(anchor: FarmPlot, facingYaw: number): FarmPlot[] {
+    const fx = Math.sin(facingYaw);
+    const fz = Math.cos(facingYaw);
+    let dCol = 0;
+    let dRow = 0;
+    if (Math.abs(fx) >= Math.abs(fz)) {
+      dCol = fx >= 0 ? 1 : -1;
+    } else {
+      dRow = fz >= 0 ? 1 : -1;
+    }
+
+    const result: FarmPlot[] = [];
+    for (let step = 0; step < 3; step++) {
+      const p = this.getPlotByCoord(anchor.col + dCol * step, anchor.row + dRow * step);
+      if (p) result.push(p);
+    }
+    return result;
+  }
+
+  public isPlotMature(plot: FarmPlot): boolean {
+    if (plot.state !== 'PLANTED' || !plot.cropId) return false;
+    return getCropStageInfo(plot.cropId, plot.daysGrown).isMature;
+  }
+
+  public async tillPlot(plot: FarmPlot, spawnVfx = true): Promise<boolean> {
+    if (!plot.active || plot.state !== 'EMPTY') return false;
+    plot.state = 'TILLED';
+    plot.watered = false;
+    await this.ensureSoilMesh(plot);
+    this.applySoilMoistureVisual(plot);
+    if (spawnVfx) {
+      if (plot.soilMesh) this.feedback?.playPopIn(plot.soilMesh, 0.22);
+      if (this.feedback) {
+        this.feedback.spawnParticles(plot.center, 'dirt', 7);
+      } else {
+        this.spawnBurst(plot.center, 'dirt', 7);
+      }
+    }
+    return true;
+  }
+
+  public async plantCrop(plot: FarmPlot, cropId: CropId, spawnVfx = true): Promise<boolean> {
+    if (!plot.active || plot.state !== 'TILLED') return false;
+    plot.state = 'PLANTED';
+    plot.cropId = cropId;
+    plot.daysGrown = 0;
+    await this.rebuildCropVisual(plot, spawnVfx);
+    if (spawnVfx) {
+      if (this.feedback) {
+        this.feedback.spawnParticles(plot.center, 'dirt', 6);
+      } else {
+        this.spawnBurst(plot.center, 'dirt', 6);
+      }
+    }
+    return true;
+  }
+
+  public waterPlot(plot: FarmPlot, spawnVfx = true): boolean {
+    if (!plot.active || plot.state === 'EMPTY' || plot.watered) return false;
+    plot.watered = true;
+    this.applySoilMoistureVisual(plot);
+    if (spawnVfx) {
+      if (plot.cropMesh) this.feedback?.playHitSquash(plot.cropMesh, 0.16);
+      if (this.feedback) {
+        this.feedback.spawnParticles(plot.center, 'water', 9);
+      } else {
+        this.spawnBurst(plot.center, 'water', 9);
+      }
+    }
+    return true;
+  }
+
+  public harvestPlot(plot: FarmPlot): CropId | null {
+    if (!this.isPlotMature(plot) || !plot.cropId) return null;
+    const harvestedId = plot.cropId;
+    this.clearCropVisual(plot);
+    plot.cropId = null;
+    plot.daysGrown = 0;
+    plot.state = 'TILLED';
+    if (this.feedback) {
+      this.feedback.spawnParticles(plot.center, 'gold', 10);
+    } else {
+      this.spawnBurst(plot.center, 'harvest', 10);
+    }
+    return harvestedId;
+  }
+
+  public async advanceNight(): Promise<{ grownCount: number; newlyMatureCount: number }> {
+    let grownCount = 0;
+    let newlyMatureCount = 0;
+
+    const rebuildPromises: Promise<void>[] = [];
+
+    for (const plot of this.plots) {
+      if (!plot.active) continue;
+      if (plot.state === 'PLANTED' && plot.cropId && plot.watered) {
+        const wasMature = this.isPlotMature(plot);
+        const maxDays = CROPS[plot.cropId].daysToMature;
+        if (plot.daysGrown < maxDays) {
+          plot.daysGrown = Math.min(maxDays, plot.daysGrown + 1);
+          grownCount++;
+          if (!wasMature && this.isPlotMature(plot)) {
+            newlyMatureCount++;
+          }
+          rebuildPromises.push(this.rebuildCropVisual(plot, true));
+        }
+      }
+
+      if (plot.watered) {
+        plot.watered = false;
+        this.applySoilMoistureVisual(plot);
+      }
+    }
+
+    await Promise.all(rebuildPromises);
+    return { grownCount, newlyMatureCount };
+  }
+
+  private async ensureSoilMesh(plot: FarmPlot): Promise<void> {
+    if (plot.soilMesh) return;
+    const { scene } = await this.assetManager.loadNormalized(
+      'assets/farm/Soil_Tile.glb',
+      FarmGrid.TILE_SIZE * 0.94,
+      'width',
+      true
+    );
+    scene.position.set(plot.center.x, 0.01, plot.center.z);
+    scene.scale.y *= 0.6;
+
+    plot.soilOriginalColors.clear();
+    scene.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.castShadow = false;
+        obj.receiveShadow = true;
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const m of mats) {
+          if (m instanceof THREE.MeshStandardMaterial) {
+            plot.soilOriginalColors.set(m, m.color.clone());
+          }
+        }
+      }
+    });
+
+    plot.soilMesh = scene;
+    this.group.add(scene);
+  }
+
+  private applySoilMoistureVisual(plot: FarmPlot): void {
+    if (!plot.soilMesh) return;
+    for (const [mat, origColor] of plot.soilOriginalColors.entries()) {
+      if (mat instanceof THREE.MeshStandardMaterial) {
+        if (plot.watered) {
+          mat.color.copy(origColor).multiplyScalar(0.46);
+          mat.roughness = 0.55;
+        } else {
+          mat.color.copy(origColor);
+          mat.roughness = 0.92;
+        }
+        mat.needsUpdate = true;
+      }
+    }
+  }
+
+  private clearCropVisual(plot: FarmPlot): void {
+    if (plot.cropMesh) {
+      this.group.remove(plot.cropMesh);
+      plot.cropMesh = null;
+    }
+    if (plot.matureBeacon) {
+      this.group.remove(plot.matureBeacon);
+      plot.matureBeacon = null;
+    }
+  }
+
+  private async rebuildCropVisual(plot: FarmPlot, animatePop = false): Promise<void> {
+    this.clearCropVisual(plot);
+    if (plot.state !== 'PLANTED' || !plot.cropId) return;
+
+    const cfg = CROPS[plot.cropId];
+    const { stageIndex, scaleBoost, isMature } = getCropStageInfo(plot.cropId, plot.daysGrown);
+    const modelUrl = cfg.stageModels[stageIndex];
+    const targetHeight = cfg.stageTargetHeights[stageIndex] * scaleBoost;
+
+    const container = new THREE.Group();
+    container.position.set(plot.center.x, 0.07, plot.center.z);
+
+    const offsets = cfg.clusterOffsets ?? [[0, 0]];
+    const instances = await Promise.all(
+      offsets.map(async ([ox, oz], idx) => {
+        const { scene } = await this.assetManager.loadNormalized(modelUrl, targetHeight, 'height');
+        scene.position.set(ox, 0, oz);
+        scene.rotation.y = (plot.index * 1.7 + idx * 1.9) % (Math.PI * 2);
+        return scene;
+      })
+    );
+
+    for (const inst of instances) {
+      container.add(inst);
+    }
+
+    plot.cropMesh = container;
+    this.group.add(container);
+
+    if (animatePop) {
+      this.feedback?.playPopIn(container, 0.25);
+    }
+
+    if (isMature) {
+      const beacon = this.createMatureBeacon(targetHeight + 0.52);
+      beacon.position.set(plot.center.x, 0, plot.center.z);
+      plot.matureBeacon = beacon;
+      this.group.add(beacon);
+    }
+  }
+
+  private createMatureBeacon(baseY: number): THREE.Group {
+    const g = new THREE.Group();
+    g.userData.baseY = baseY;
+
+    const orb = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.16, 0),
+      new THREE.MeshStandardMaterial({
+        color: 0xffe45e,
+        emissive: 0xffb300,
+        emissiveIntensity: 0.75,
+        roughness: 0.2,
+      })
+    );
+    orb.position.y = baseY;
+
+    const halo = new THREE.Mesh(
+      new THREE.RingGeometry(0.18, 0.25, 16),
+      new THREE.MeshBasicMaterial({
+        color: 0xfff8c4,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.75,
+      })
+    );
+    halo.rotation.x = -Math.PI / 2;
+    halo.position.y = baseY - 0.12;
+
+    g.add(orb, halo);
+    return g;
+  }
+
+  private spawnBurst(origin: THREE.Vector3, kind: 'water' | 'dirt' | 'harvest', count: number): void {
+    const geo =
+      kind === 'water'
+        ? this.waterDropGeo
+        : kind === 'harvest'
+          ? this.harvestSparkGeo
+          : this.dirtPuffGeo;
+    const mat =
+      kind === 'water'
+        ? this.waterDropMat
+        : kind === 'harvest'
+          ? this.harvestSparkMat
+          : this.dirtPuffMat;
+
+    for (let i = 0; i < count; i++) {
+      const mesh = new THREE.Mesh(geo, mat);
+      const angle = Math.random() * Math.PI * 2;
+      const spread = 0.15 + Math.random() * 0.55;
+      mesh.position.set(
+        origin.x + Math.cos(angle) * spread * 0.4,
+        kind === 'water' ? 0.65 + Math.random() * 0.35 : 0.25 + Math.random() * 0.25,
+        origin.z + Math.sin(angle) * spread * 0.4
+      );
+      const speed = kind === 'water' ? 1.2 + Math.random() * 1.1 : 1.5 + Math.random() * 1.4;
+      const vy = kind === 'water' ? 1.1 + Math.random() * 1.2 : 2.1 + Math.random() * 1.5;
+
+      this.particleGroup.add(mesh);
+      this.particles.push({
+        mesh,
+        velocity: new THREE.Vector3(Math.cos(angle) * speed, vy, Math.sin(angle) * speed),
+        life: 0,
+        maxLife: 0.48 + Math.random() * 0.28,
+      });
+    }
+  }
+
+  public update(dt: number): void {
+    this.elapsed += dt;
+
+    if (this.hoveredPlots.length > 0) {
+      const pulse = 1 + Math.sin(this.elapsed * 6) * 0.018;
+      for (const frame of this.hoverFrames) {
+        if (frame.visible) {
+          frame.scale.set(pulse, 1, pulse);
+        }
+      }
+    }
+
+    for (const plot of this.plots) {
+      if (plot.matureBeacon) {
+        const orb = plot.matureBeacon.children[0];
+        const halo = plot.matureBeacon.children[1];
+        const baseY = (plot.matureBeacon.userData.baseY as number) ?? 1.4;
+        const bob = Math.sin(this.elapsed * 3.6 + plot.index) * 0.12;
+        if (orb) {
+          orb.position.y = baseY + bob;
+          orb.rotation.y += dt * 2.2;
+        }
+        if (halo) {
+          halo.position.y = baseY - 0.14 + bob * 0.5;
+          const s = 0.92 + Math.sin(this.elapsed * 4 + plot.index) * 0.14;
+          halo.scale.set(s, s, 1);
+        }
+
+        // Gentle periodic elastic breathing pulse on mature crops so ripe plots stand out immediately
+        if (plot.cropMesh) {
+          const cycle = (this.elapsed + plot.index * 0.65) % 3.2;
+          if (cycle < 0.52) {
+            const p = cycle / 0.52;
+            const wave = Math.sin(p * Math.PI);
+            plot.cropMesh.scale.set(1 - wave * 0.04, 1 + wave * 0.085, 1 - wave * 0.04);
+          } else {
+            plot.cropMesh.scale.set(1, 1, 1);
+          }
+        }
+      }
+    }
+
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const p = this.particles[i];
+      p.life += dt;
+      if (p.life >= p.maxLife) {
+        this.particleGroup.remove(p.mesh);
+        this.particles.splice(i, 1);
+        continue;
+      }
+      p.velocity.y -= 8.8 * dt;
+      p.mesh.position.addScaledVector(p.velocity, dt);
+      if (p.mesh.position.y < 0.04) {
+        p.mesh.position.y = 0.04;
+        p.velocity.multiplyScalar(0.3);
+      }
+      const remain = 1 - p.life / p.maxLife;
+      p.mesh.scale.setScalar(Math.max(0.01, remain));
+    }
+  }
+
+  public serialize(): SerializedPlot[] {
+    return this.plots
+      .filter((p) => p.state !== 'EMPTY')
+      .map((p) => ({
+        col: p.col,
+        row: p.row,
+        state: p.state,
+        cropId: p.cropId,
+        daysGrown: p.daysGrown,
+        watered: p.watered,
+      }));
+  }
+
+  public async deserialize(saved: SerializedPlot[] | undefined): Promise<void> {
+    for (const plot of this.plots) {
+      this.clearCropVisual(plot);
+      if (plot.soilMesh) {
+        this.group.remove(plot.soilMesh);
+        plot.soilMesh = null;
+        plot.soilOriginalColors.clear();
+      }
+      plot.state = 'EMPTY';
+      plot.cropId = null;
+      plot.daysGrown = 0;
+      plot.watered = false;
+    }
+
+    if (!saved || saved.length === 0) return;
+
+    await Promise.all(
+      saved.map(async (item) => {
+        const plot = this.plots.find((p) => p.col === item.col && p.row === item.row);
+        if (!plot || !plot.active) return;
+        if (item.state === 'TILLED' || item.state === 'PLANTED') {
+          plot.state = 'TILLED';
+          await this.ensureSoilMesh(plot);
+        }
+        if (item.state === 'PLANTED' && item.cropId && CROPS[item.cropId]) {
+          plot.state = 'PLANTED';
+          plot.cropId = item.cropId;
+          plot.daysGrown = Math.max(0, Math.floor(item.daysGrown ?? 0));
+          await this.rebuildCropVisual(plot);
+        }
+        plot.watered = Boolean(item.watered);
+        this.applySoilMoistureVisual(plot);
+      })
+    );
+  }
+}
