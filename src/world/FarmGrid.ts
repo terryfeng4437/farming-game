@@ -1,9 +1,16 @@
 import * as THREE from 'three';
 import { CROPS, getCropStageInfo, type CropId } from '../config/crops';
+import type { SprinklerKind } from '../config/recipes';
 import { AssetManager } from '../core/AssetManager';
 import type { FeedbackSystem } from '../systems/FeedbackSystem';
 
 export type PlotState = 'EMPTY' | 'TILLED' | 'PLANTED';
+
+export interface SerializedSprinkler {
+  col: number;
+  row: number;
+  kind: SprinklerKind;
+}
 
 export interface SerializedPlot {
   col: number;
@@ -26,6 +33,9 @@ export interface FarmPlot {
   cropId: CropId | null;
   daysGrown: number;
   watered: boolean;
+  sprinklerKind: SprinklerKind | null;
+  sprinklerMesh: THREE.Group | null;
+  sprinklerHead: THREE.Object3D | null;
   hitMesh: THREE.Mesh;
   soilMesh: THREE.Group | null;
   soilOriginalColors: Map<THREE.Material, THREE.Color>;
@@ -53,6 +63,28 @@ export class FarmGrid {
   private readonly feedback: FeedbackSystem | null;
   private readonly borderGroup = new THREE.Group();
   private readonly hoverFrames: THREE.Group[] = [];
+  private readonly sprinklerRangeFrames: THREE.Group[] = [];
+  private readonly sprinklerGhostHolder = new THREE.Group();
+  private sprinklerGhostBasic: THREE.Group | null = null;
+  private sprinklerGhostQuality: THREE.Group | null = null;
+  private readonly sprinklerValidGhostMat = new THREE.MeshStandardMaterial({
+    color: 0x45e36e,
+    emissive: 0x1ea343,
+    emissiveIntensity: 0.4,
+    transparent: true,
+    opacity: 0.62,
+    roughness: 0.4,
+  });
+  private readonly sprinklerInvalidGhostMat = new THREE.MeshStandardMaterial({
+    color: 0xff5252,
+    emissive: 0xc62828,
+    emissiveIntensity: 0.4,
+    transparent: true,
+    opacity: 0.62,
+    roughness: 0.4,
+  });
+  private sprinklerSprayTimer = 0;
+  private sprinklerParticleAcc = 0;
   private readonly particleGroup = new THREE.Group();
   private readonly particles: Particle[] = [];
   private hoveredPlots: FarmPlot[] = [];
@@ -96,6 +128,22 @@ export class FarmGrid {
       this.hoverFrames.push(frame);
       this.group.add(frame);
     }
+
+    // Light-blue coverage highlight frames for Sprinkler placement preview (up to 8 tiles)
+    for (let i = 0; i < 8; i++) {
+      const frame = this.createHoverFrame(0x69d2ff, 0x74d8ff);
+      frame.visible = false;
+      this.sprinklerRangeFrames.push(frame);
+      this.group.add(frame);
+    }
+
+    this.sprinklerGhostBasic = this.createSprinklerMesh('basic', this.sprinklerValidGhostMat);
+    this.sprinklerGhostQuality = this.createSprinklerMesh('quality', this.sprinklerValidGhostMat);
+    this.sprinklerGhostBasic.visible = false;
+    this.sprinklerGhostQuality.visible = false;
+    this.sprinklerGhostHolder.add(this.sprinklerGhostBasic, this.sprinklerGhostQuality);
+    this.sprinklerGhostHolder.visible = false;
+    this.group.add(this.sprinklerGhostHolder);
   }
 
   public isExpanded(): boolean {
@@ -196,6 +244,9 @@ export class FarmGrid {
           cropId: null,
           daysGrown: 0,
           watered: false,
+          sprinklerKind: null,
+          sprinklerMesh: null,
+          sprinklerHead: null,
           hitMesh,
           soilMesh: null,
           soilOriginalColors: new Map(),
@@ -213,12 +264,12 @@ export class FarmGrid {
     this.hitMeshes = this.plots.filter((p) => p.active).map((p) => p.hitMesh);
   }
 
-  private createHoverFrame(): THREE.Group {
+  private createHoverFrame(borderHex = 0xfff08a, fillHex = 0xfff5a8): THREE.Group {
     const frame = new THREE.Group();
     const s = FarmGrid.TILE_SIZE * 0.95;
     const thick = 0.09;
     const barMat = new THREE.MeshBasicMaterial({
-      color: 0xfff08a,
+      color: borderHex,
       transparent: true,
       opacity: 0.92,
     });
@@ -235,9 +286,9 @@ export class FarmGrid {
     const fill = new THREE.Mesh(
       new THREE.PlaneGeometry(s - thick, s - thick),
       new THREE.MeshBasicMaterial({
-        color: 0xfff5a8,
+        color: fillHex,
         transparent: true,
-        opacity: 0.16,
+        opacity: 0.2,
         depthWrite: false,
       })
     );
@@ -246,6 +297,197 @@ export class FarmGrid {
 
     frame.add(top, bottom, left, right, fill);
     return frame;
+  }
+
+  /** Procedural Low-Poly 3D Sprinkler (octagonal base + riser pipe + rotating T-bar nozzles) */
+  private createSprinklerMesh(
+    kind: SprinklerKind,
+    overrideMat?: THREE.Material
+  ): THREE.Group {
+    const root = new THREE.Group();
+    const baseMat =
+      overrideMat ??
+      new THREE.MeshStandardMaterial({
+        color: kind === 'quality' ? 0x4b535e : 0x6c655c,
+        roughness: 0.72,
+        metalness: 0.25,
+      });
+    const pipeMat =
+      overrideMat ??
+      new THREE.MeshStandardMaterial({
+        color: kind === 'quality' ? 0xc8d4e0 : 0xc67c46,
+        roughness: 0.38,
+        metalness: 0.65,
+      });
+    const goldMat =
+      overrideMat ??
+      new THREE.MeshStandardMaterial({
+        color: 0xf4be37,
+        emissive: 0x7c5306,
+        emissiveIntensity: 0.25,
+        roughness: 0.3,
+        metalness: 0.75,
+      });
+
+    // Base plinth
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.42, 0.2, 8), baseMat);
+    base.position.y = 0.1;
+    base.castShadow = !overrideMat;
+    base.receiveShadow = !overrideMat;
+    root.add(base);
+
+    // Quality sprinkler gets a distinct gleaming gold collar ring
+    if (kind === 'quality') {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.055, 6, 12), goldMat);
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = 0.21;
+      ring.castShadow = !overrideMat;
+      root.add(ring);
+    }
+
+    // Vertical riser pipe
+    const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.11, 0.52, 8), pipeMat);
+    pipe.position.y = 0.44;
+    pipe.castShadow = !overrideMat;
+    root.add(pipe);
+
+    // Rotating T-bar dual-nozzle head
+    const head = new THREE.Group();
+    head.name = 'SprinklerHead';
+    head.position.y = 0.72;
+
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.12, 8), kind === 'quality' ? goldMat : pipeMat);
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.08, 0.08), pipeMat);
+    const tipL = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.12, 6), kind === 'quality' ? goldMat : baseMat);
+    tipL.position.set(-0.29, 0.03, 0);
+    tipL.rotation.z = Math.PI / 3;
+    const tipR = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.12, 6), kind === 'quality' ? goldMat : baseMat);
+    tipR.position.set(0.29, 0.03, 0);
+    tipR.rotation.z = -Math.PI / 3;
+
+    head.add(hub, bar, tipL, tipR);
+    root.add(head);
+    return root;
+  }
+
+  public getSprinklerCoverage(col: number, row: number, kind: SprinklerKind): FarmPlot[] {
+    const offsets: Array<[number, number]> =
+      kind === 'basic'
+        ? [
+            [0, -1],
+            [0, 1],
+            [-1, 0],
+            [1, 0],
+          ]
+        : [
+            [-1, -1],
+            [0, -1],
+            [1, -1],
+            [-1, 0],
+            [1, 0],
+            [-1, 1],
+            [0, 1],
+            [1, 1],
+          ];
+    const covered: FarmPlot[] = [];
+    for (const [dc, dr] of offsets) {
+      const p = this.getPlotByCoord(col + dc, row + dr);
+      if (p) covered.push(p);
+    }
+    return covered;
+  }
+
+  public canPlaceSprinkler(plot: FarmPlot): boolean {
+    return plot.active && plot.state !== 'PLANTED' && !plot.sprinklerKind;
+  }
+
+  public setSprinklerPreview(plot: FarmPlot | null, kind: SprinklerKind | null): void {
+    if (!plot || !kind) {
+      this.sprinklerGhostHolder.visible = false;
+      for (const f of this.sprinklerRangeFrames) f.visible = false;
+      return;
+    }
+
+    const valid = this.canPlaceSprinkler(plot);
+    const ghostMat = valid ? this.sprinklerValidGhostMat : this.sprinklerInvalidGhostMat;
+
+    if (this.sprinklerGhostBasic && this.sprinklerGhostQuality) {
+      this.sprinklerGhostBasic.visible = kind === 'basic';
+      this.sprinklerGhostQuality.visible = kind === 'quality';
+      const activeGhost = kind === 'basic' ? this.sprinklerGhostBasic : this.sprinklerGhostQuality;
+      activeGhost.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) obj.material = ghostMat;
+      });
+    }
+    this.sprinklerGhostHolder.position.set(plot.center.x, 0.04, plot.center.z);
+    this.sprinklerGhostHolder.visible = true;
+
+    const covered = this.getSprinklerCoverage(plot.col, plot.row, kind);
+    for (let i = 0; i < this.sprinklerRangeFrames.length; i++) {
+      const f = this.sprinklerRangeFrames[i];
+      const p = covered[i];
+      if (p) {
+        f.visible = true;
+        f.position.set(p.center.x, 0.01, p.center.z);
+      } else {
+        f.visible = false;
+      }
+    }
+  }
+
+  public placeSprinkler(plot: FarmPlot, kind: SprinklerKind, animate = true): boolean {
+    if (!this.canPlaceSprinkler(plot)) return false;
+    const mesh = this.createSprinklerMesh(kind);
+    mesh.position.set(plot.center.x, 0.03, plot.center.z);
+    this.group.add(mesh);
+    plot.sprinklerKind = kind;
+    plot.sprinklerMesh = mesh;
+    plot.sprinklerHead = mesh.getObjectByName('SprinklerHead') ?? null;
+    if (animate) {
+      this.feedback?.playPopIn(mesh, 0.25);
+    }
+    return true;
+  }
+
+  public removeSprinkler(plot: FarmPlot): SprinklerKind | null {
+    if (!plot.sprinklerKind) return null;
+    const kind = plot.sprinklerKind;
+    if (plot.sprinklerMesh) {
+      this.group.remove(plot.sprinklerMesh);
+      plot.sprinklerMesh = null;
+      plot.sprinklerHead = null;
+    }
+    plot.sprinklerKind = null;
+    return kind;
+  }
+
+  /** Waters all active tilled/planted tiles within range of placed sprinklers and starts spray VFX */
+  public runSprinklersMorning(): { sprinklerCount: number; wateredPlots: number } {
+    let sprinklerCount = 0;
+    let wateredPlots = 0;
+    for (const plot of this.plots) {
+      if (!plot.active || !plot.sprinklerKind) continue;
+      sprinklerCount++;
+      const covered = this.getSprinklerCoverage(plot.col, plot.row, plot.sprinklerKind);
+      for (const target of covered) {
+        if (target.state !== 'EMPTY' && !target.watered) {
+          target.watered = true;
+          this.applySoilMoistureVisual(target);
+          wateredPlots++;
+        }
+      }
+    }
+    if (sprinklerCount > 0) {
+      this.sprinklerSprayTimer = 2.6;
+    }
+    return { sprinklerCount, wateredPlots };
+  }
+
+  public triggerSprinklerSpray(duration = 2.4): void {
+    const hasAny = this.plots.some((p) => p.active && p.sprinklerKind);
+    if (hasAny) {
+      this.sprinklerSprayTimer = Math.max(this.sprinklerSprayTimer, duration);
+    }
   }
 
   public setHoveredPlots(plots: FarmPlot[]): void {
@@ -316,7 +558,7 @@ export class FarmGrid {
   }
 
   public async tillPlot(plot: FarmPlot, spawnVfx = true): Promise<boolean> {
-    if (!plot.active || plot.state !== 'EMPTY') return false;
+    if (!plot.active || plot.state !== 'EMPTY' || plot.sprinklerKind) return false;
     plot.state = 'TILLED';
     plot.watered = false;
     await this.ensureSoilMesh(plot);
@@ -333,7 +575,7 @@ export class FarmGrid {
   }
 
   public async plantCrop(plot: FarmPlot, cropId: CropId, spawnVfx = true): Promise<boolean> {
-    if (!plot.active || plot.state !== 'TILLED') return false;
+    if (!plot.active || plot.state !== 'TILLED' || plot.sprinklerKind) return false;
     plot.state = 'PLANTED';
     plot.cropId = cropId;
     plot.daysGrown = 0;
@@ -629,6 +871,26 @@ export class FarmGrid {
       }
     }
 
+    // Morning sprinkler high-speed rotation & radial blue droplet spray animation
+    if (this.sprinklerSprayTimer > 0) {
+      this.sprinklerSprayTimer = Math.max(0, this.sprinklerSprayTimer - dt);
+      this.sprinklerParticleAcc += dt;
+      const emitNow = this.sprinklerParticleAcc >= 0.09;
+      if (emitNow) this.sprinklerParticleAcc = 0;
+
+      for (const plot of this.plots) {
+        if (!plot.active || !plot.sprinklerHead) continue;
+        plot.sprinklerHead.rotation.y += dt * 13.5;
+        if (emitNow) {
+          this.spawnBurst(
+            new THREE.Vector3(plot.center.x, 0.55, plot.center.z),
+            'water',
+            plot.sprinklerKind === 'quality' ? 4 : 3
+          );
+        }
+      }
+    }
+
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       p.life += dt;
@@ -645,6 +907,26 @@ export class FarmGrid {
       }
       const remain = 1 - p.life / p.maxLife;
       p.mesh.scale.setScalar(Math.max(0.01, remain));
+    }
+  }
+
+  public serializeSprinklers(): SerializedSprinkler[] {
+    return this.plots
+      .filter((p) => p.sprinklerKind !== null)
+      .map((p) => ({ col: p.col, row: p.row, kind: p.sprinklerKind! }));
+  }
+
+  public deserializeSprinklers(saved: SerializedSprinkler[] | undefined): void {
+    for (const plot of this.plots) {
+      this.removeSprinkler(plot);
+    }
+    if (!Array.isArray(saved)) return;
+    for (const item of saved) {
+      if (!item || (item.kind !== 'basic' && item.kind !== 'quality')) continue;
+      const plot = this.plots.find((p) => p.col === item.col && p.row === item.row);
+      if (plot && plot.active && plot.state !== 'PLANTED') {
+        this.placeSprinkler(plot, item.kind, false);
+      }
     }
   }
 

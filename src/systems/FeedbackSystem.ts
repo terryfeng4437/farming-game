@@ -219,8 +219,8 @@ export class FeedbackSystem {
     }
   }
 
-  /** Floating heart or music note sprite above animals when petted / milked */
-  public spawnAnimalEmote(worldPos: THREE.Vector3, emote: '❤️' | '🎵' = '❤️'): void {
+  /** Floating heart, sparkle, chat or music note sprite above animals / NPCs */
+  public spawnAnimalEmote(worldPos: THREE.Vector3, emote: '❤️' | '🎵' | '💖' | '💬' = '❤️'): void {
     let tex = this.emoteTextures.get(emote);
     if (!tex) {
       const c = document.createElement('canvas');

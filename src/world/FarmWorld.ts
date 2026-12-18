@@ -785,13 +785,17 @@ export class FarmWorld {
   }
 
   private mailboxPending = 0;
+  private mailboxUnreadLetters = 0;
 
-  public syncMailboxAlert(pendingCount: number): void {
+  public syncMailboxAlert(pendingCount: number, unreadLetters = 0): void {
     this.mailboxPending = pendingCount;
+    this.mailboxUnreadLetters = unreadLetters;
     const update = this.mailboxLabel?.userData.updateLabel as
       | ((t: string, bg?: string) => void)
       | undefined;
-    if (pendingCount > 0) {
+    if (unreadLetters > 0) {
+      update?.(t('label.mailboxLetters', { count: unreadLetters }), 'rgba(46, 128, 198, 0.95)');
+    } else if (pendingCount > 0) {
       update?.(t('label.mailboxPending', { count: pendingCount }), 'rgba(214, 74, 52, 0.95)');
     } else {
       update?.(t('label.mailboxDone'), 'rgba(74, 46, 25, 0.88)');
@@ -809,7 +813,7 @@ export class FarmWorld {
       t('label.homeDoor'),
       'rgba(130, 74, 32, 0.92)'
     );
-    this.syncMailboxAlert(this.mailboxPending);
+    this.syncMailboxAlert(this.mailboxPending, this.mailboxUnreadLetters);
     this.syncBarrelFacility(this.barrelUnlocked, this.barrelStateCache);
   }
 
@@ -869,7 +873,9 @@ export class FarmWorld {
     }
     if (this.mailboxAlert) {
       this.mailboxAlert.position.y =
-        this.mailboxPending > 0 ? 2.05 + Math.abs(Math.sin(this.elapsed * 3.2)) * 0.22 : 2.05;
+        this.mailboxPending > 0 || this.mailboxUnreadLetters > 0
+          ? 2.05 + Math.abs(Math.sin(this.elapsed * 3.2)) * 0.22
+          : 2.05;
     }
   }
 

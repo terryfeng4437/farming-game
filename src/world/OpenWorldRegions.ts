@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { AssetManager } from '../core/AssetManager';
 import type { CircleCollider } from './FarmWorld';
 import type { WildItemId } from '../config/items';
+import type { NpcId } from '../config/npcs';
+import type { RestorationStageNum } from '../config/restoration';
 import { t, type TranslationKey } from '../i18n';
 
 export type RegionId = 'farm' | 'town' | 'woods' | 'lake';
@@ -56,6 +58,7 @@ export function getRegionName(id: RegionId): string {
 
 export type OpenWorldInteractKind =
   | 'signpost'
+  | 'restoration_board'
   | 'town_seed_npc'
   | 'town_carpenter_npc'
   | 'town_mayor_npc'
@@ -151,6 +154,17 @@ export class OpenWorldRegions {
   private fishingLabel: THREE.Sprite | null = null;
   private readonly dynamicLabels: Array<{ sprite: THREE.Sprite; key: TranslationKey }> = [];
   private readonly npcMixers: THREE.AnimationMixer[] = [];
+  private readonly npcMap = new Map<NpcId, { mesh: THREE.Group; hopTimer: number }>();
+
+  // Town Plaza 3-stage Restoration visual groups
+  private readonly stage0Group = new THREE.Group();
+  private readonly stage1Group = new THREE.Group();
+  private readonly stage2Group = new THREE.Group();
+  private readonly stage3Group = new THREE.Group();
+  private readonly fountainDrops: Array<{ mesh: THREE.Mesh; phase: number; angle: number; speed: number }> = [];
+  private townWindmillBlades: THREE.Object3D | null = null;
+  private restoreBoardLabel: THREE.Sprite | null = null;
+  private restorationStage: RestorationStageNum = 0;
   private elapsed = 0;
 
   constructor(assetManager: AssetManager) {
@@ -162,6 +176,11 @@ export class OpenWorldRegions {
     return [
       'assets/town/road.glb',
       'assets/town/fountain-round.glb',
+      'assets/town/fountain-round-detail.glb',
+      'assets/town/fence-broken.glb',
+      'assets/town/rock-small.glb',
+      'assets/town/banner-green.glb',
+      'assets/town/banner-red.glb',
       'assets/town/planks.glb',
       'assets/town/stall-red.glb',
       'assets/town/stall-green.glb',
@@ -336,19 +355,192 @@ export class OpenWorldRegions {
   private async buildTownSquare(): Promise<void> {
     const tasks: Promise<void>[] = [];
 
-    // Central Round Fountain
+    this.stage0Group.name = 'TownStage0Ruins';
+    this.stage1Group.name = 'TownStage1Fountain';
+    this.stage2Group.name = 'TownStage2Prosperity';
+    this.stage3Group.name = 'TownStage3Festival';
+    this.group.add(this.stage0Group, this.stage1Group, this.stage2Group, this.stage3Group);
+
+    // Central fountain collider (shared across Stage 0 dry fountain & Stage 1+ detailed fountain)
+    this.colliders.push({ x: 42, z: 0, radius: 2.05 });
+
+    // Stage 0: Dry fountain + broken fences & scattered rocks
     tasks.push(
       (async () => {
-        const { scene } = await this.assetManager.loadNormalized(
+        const { scene: dryFountain } = await this.assetManager.loadNormalized(
           'assets/town/fountain-round.glb',
           3.8,
           'width'
         );
-        scene.position.set(42, 0, 0);
-        this.colliders.push({ x: 42, z: 0, radius: 2.05 });
+        dryFountain.position.set(42, 0, 0);
+        this.stage0Group.add(dryFountain);
+
+        const debris: Array<[string, number, number, number, number]> = [
+          ['assets/town/fence-broken.glb', 38.8, -2.4, 1.8, 0.5],
+          ['assets/town/fence-broken.glb', 45.4, 2.2, 1.8, -0.7],
+          ['assets/town/fence-broken.glb', 44.8, -3.2, 1.7, 1.3],
+          ['assets/town/rock-small.glb', 39.6, 2.8, 0.85, 0.2],
+          ['assets/town/rock-small.glb', 44.2, 3.0, 0.75, 1.5],
+          ['assets/town/rock-small.glb', 40.4, -3.4, 0.8, 2.2],
+          ['assets/town/rock-small.glb', 45.6, -0.8, 0.7, 0.9],
+        ];
+        await Promise.all(
+          debris.map(async ([url, x, z, size, rotY]) => {
+            try {
+              const { scene } = await this.assetManager.loadNormalized(url, size, 'width', false, false);
+              scene.position.set(x, 0, z);
+              scene.rotation.y = rotY;
+              this.stage0Group.add(scene);
+            } catch {
+              // Optional debris
+            }
+          })
+        );
+      })()
+    );
+
+    // Stage 1: Restored Detailed Fountain + continuous animated water splash droplets
+    tasks.push(
+      (async () => {
+        const { scene: detailFountain } = await this.assetManager.loadNormalized(
+          'assets/town/fountain-round-detail.glb',
+          4.0,
+          'width'
+        );
+        detailFountain.position.set(42, 0, 0);
+        this.stage1Group.add(detailFountain);
+
+        const waterDisc = new THREE.Mesh(
+          new THREE.CircleGeometry(1.45, 24),
+          new THREE.MeshStandardMaterial({
+            color: 0x56c8f0,
+            emissive: 0x1a7599,
+            emissiveIntensity: 0.25,
+            transparent: true,
+            opacity: 0.85,
+            roughness: 0.15,
+          })
+        );
+        waterDisc.rotation.x = -Math.PI / 2;
+        waterDisc.position.set(42, 0.56, 0);
+        this.stage1Group.add(waterDisc);
+
+        const dropGeo = new THREE.SphereGeometry(0.07, 6, 6);
+        const dropMat = new THREE.MeshStandardMaterial({
+          color: 0x8be2ff,
+          emissive: 0x2ba5d6,
+          emissiveIntensity: 0.35,
+          roughness: 0.15,
+        });
+        for (let i = 0; i < 16; i++) {
+          const drop = new THREE.Mesh(dropGeo, dropMat);
+          this.stage1Group.add(drop);
+          this.fountainDrops.push({
+            mesh: drop,
+            phase: (i / 16) * Math.PI * 2,
+            angle: (i / 16) * Math.PI * 2,
+            speed: 1.55 + (i % 4) * 0.2,
+          });
+        }
+      })()
+    );
+
+    // Stage 2: Festive Banners, Extra Night Lanterns & Town Windmill
+    tasks.push(
+      (async () => {
+        const banners: Array<[string, number, number, number]> = [
+          ['assets/town/banner-red.glb', 36.2, 2.2, 0.3],
+          ['assets/town/banner-green.glb', 47.8, 2.2, -0.3],
+          ['assets/town/banner-green.glb', 36.2, -7.8, 0.2],
+          ['assets/town/banner-red.glb', 47.8, -7.8, -0.2],
+          ['assets/town/banner-red.glb', 39.2, 8.2, 0],
+          ['assets/town/banner-green.glb', 44.8, 8.2, 0],
+        ];
+        await Promise.all(
+          banners.map(async ([url, x, z, rotY]) => {
+            try {
+              const { scene } = await this.assetManager.loadNormalized(url, 3.2, 'height', false, false);
+              scene.position.set(x, 0, z);
+              scene.rotation.y = rotY;
+              this.stage2Group.add(scene);
+            } catch {
+              // Optional banner
+            }
+          })
+        );
+
+        // Extra warm streetlamps on plaza perimeter
+        const extraLamps: Array<[number, number]> = [
+          [38.5, -8.0],
+          [45.5, -8.0],
+          [37.2, 8.2],
+          [46.8, 8.2],
+        ];
+        await Promise.all(extraLamps.map(([lx, lz]) => this.placeLantern(lx, lz, this.stage2Group)));
+
+        // Town Windmill on NE edge of Town Square
+        await this.buildTownWindmill(53.0, -8.5);
+      })()
+    );
+
+    // Stage 3: Lush Festival Flowerbeds around the plaza
+    tasks.push(
+      (async () => {
+        const flowers: Array<[string, number, number, number]> = [
+          ['assets/nature_fbx/Flower_1_Clump.fbx', 39.2, 1.8, 0.72],
+          ['assets/nature_fbx/Flower_3_Clump.fbx', 44.8, 1.8, 0.72],
+          ['assets/nature_fbx/Flower_4_Clump.fbx', 39.2, -2.0, 0.75],
+          ['assets/nature_fbx/Flower_1_Clump.fbx', 44.8, -2.0, 0.75],
+          ['assets/nature_fbx/Bush_Flowers.fbx', 35.8, 6.2, 1.25],
+          ['assets/nature_fbx/Bush_Flowers.fbx', 48.2, 6.2, 1.25],
+          ['assets/nature_fbx/Bush_Flowers.fbx', 42.0, 9.2, 1.3],
+          ['assets/nature_fbx/Flower_3_Clump.fbx', 38.2, 7.6, 0.72],
+          ['assets/nature_fbx/Flower_4_Clump.fbx', 45.8, 7.6, 0.72],
+        ];
+        await Promise.all(
+          flowers.map(async ([url, x, z, size]) => {
+            try {
+              const { scene } = await this.assetManager.loadNormalized(url, size, 'height', false, false);
+              scene.position.set(x, url.includes('Bush_Flowers') ? -0.1 : 0, z);
+              this.stage3Group.add(scene);
+            } catch {
+              // Optional festival flower
+            }
+          })
+        );
+      })()
+    );
+
+    // Town Restoration Signpost Board near the fountain
+    tasks.push(
+      (async () => {
+        const { scene } = await this.assetManager.loadNormalized('assets/tools/signpost.glb', 2.2, 'height');
+        scene.position.set(38.4, 0, 2.6);
+        scene.rotation.y = 0.45;
+        scene.userData.openWorldKind = 'restoration_board';
+        scene.userData.openWorldLabelKey = 'label.restoreBoard';
+        scene.traverse((c) => {
+          c.userData.openWorldKind = 'restoration_board';
+          c.userData.openWorldLabelKey = 'label.restoreBoard';
+        });
+
+        const label = createLabelSprite(t('label.restoreBoard'), 'rgba(184, 114, 18, 0.94)');
+        label.position.set(0, 2.55, 0);
+        scene.add(label);
+        this.restoreBoardLabel = label;
+
+        this.colliders.push({ x: 38.4, z: 2.6, radius: 0.48 });
+        this.interactables.push({
+          kind: 'restoration_board',
+          object: scene,
+          position: new THREE.Vector3(38.4, 0, 2.6),
+          labelKey: 'label.restoreBoard',
+        });
         this.group.add(scene);
       })()
     );
+
+    this.syncRestorationStage(0);
 
     // 4 Cozy Low-Poly Timber & Stone Village Cottages around the plaza
     const cottages: Array<[number, number, number, number]> = [
@@ -523,6 +715,9 @@ export class OpenWorldRegions {
         position: new THREE.Vector3(x, 0, z),
         labelKey,
       });
+      if (kind === 'town_seed_npc') this.npcMap.set('seed', { mesh: scene, hopTimer: 0 });
+      else if (kind === 'town_carpenter_npc') this.npcMap.set('carpenter', { mesh: scene, hopTimer: 0 });
+      else if (kind === 'town_mayor_npc') this.npcMap.set('mayor', { mesh: scene, hopTimer: 0 });
       this.group.add(scene);
     } catch (err) {
       console.warn(`Could not spawn town NPC ${url}:`, err);
@@ -733,7 +928,71 @@ export class OpenWorldRegions {
     }
   }
 
-  private async placeLantern(x: number, z: number): Promise<void> {
+  private async buildTownWindmill(x: number, z: number): Promise<void> {
+    const tower = new THREE.Group();
+    tower.position.set(x, 0, z);
+    tower.rotation.y = -0.65;
+
+    const stoneMat = new THREE.MeshStandardMaterial({ color: 0x9b9589, roughness: 0.92 });
+    const plasterMat = new THREE.MeshStandardMaterial({ color: 0xf4ead5, roughness: 0.88 });
+    const roofMat = new THREE.MeshStandardMaterial({ color: 0x3f789c, roughness: 0.82 });
+
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(1.75, 2.05, 1.4, 8), stoneMat);
+    base.position.y = 0.7;
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(1.25, 1.72, 4.0, 8), plasterMat);
+    body.position.y = 3.4;
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(1.65, 1.9, 8), roofMat);
+    roof.position.y = 6.35;
+    tower.add(base, body, roof);
+
+    try {
+      const { scene: rotor } = await this.assetManager.loadNormalized('assets/town/windmill.glb', 4.6, 'height');
+      const inner = rotor.children[0];
+      if (inner) {
+        const box = new THREE.Box3().setFromObject(inner);
+        const center = new THREE.Vector3();
+        box.getCenter(center);
+        inner.position.sub(center);
+      }
+      rotor.rotation.y = Math.PI / 2;
+      const pivot = new THREE.Group();
+      pivot.position.set(0, 4.75, 1.75);
+      pivot.add(rotor);
+      tower.add(pivot);
+      this.townWindmillBlades = pivot;
+    } catch {
+      // Optional rotor
+    }
+
+    this.stage2Group.add(tower);
+  }
+
+  public syncRestorationStage(stage: RestorationStageNum): void {
+    this.restorationStage = stage;
+    this.stage0Group.visible = stage === 0;
+    this.stage1Group.visible = stage >= 1;
+    this.stage2Group.visible = stage >= 2;
+    this.stage3Group.visible = stage >= 3;
+    this.refreshRestoreBoardLabel();
+  }
+
+  private refreshRestoreBoardLabel(): void {
+    if (!this.restoreBoardLabel) return;
+    const update = this.restoreBoardLabel.userData.updateLabel as ((s: string) => void) | undefined;
+    update?.(t(this.restorationStage >= 3 ? 'label.restoreDone' : 'label.restoreBoard'));
+  }
+
+  public playNpcCelebrate(npcId: NpcId): void {
+    const entry = this.npcMap.get(npcId);
+    if (entry) entry.hopTimer = 0.85;
+  }
+
+  public getNpcPosition(npcId: NpcId): THREE.Vector3 {
+    const entry = this.npcMap.get(npcId);
+    return entry ? entry.mesh.position.clone() : new THREE.Vector3(42, 0, 0);
+  }
+
+  private async placeLantern(x: number, z: number, parent: THREE.Group = this.group): Promise<void> {
     try {
       const { scene } = await this.assetManager.loadNormalized('assets/town/lantern.glb', 2.7, 'height');
       scene.position.set(x, 0, z);
@@ -753,8 +1012,10 @@ export class OpenWorldRegions {
       scene.add(light);
 
       this.nightLanterns.push({ light, bulbMat });
-      this.colliders.push({ x, z, radius: 0.32 });
-      this.group.add(scene);
+      if (parent === this.group) {
+        this.colliders.push({ x, z, radius: 0.32 });
+      }
+      parent.add(scene);
     } catch {
       // Optional lantern
     }
@@ -806,11 +1067,15 @@ export class OpenWorldRegions {
     for (const item of this.dynamicLabels) {
       (item.sprite.userData.updateLabel as ((s: string) => void) | undefined)?.(t(item.key));
     }
+    this.refreshRestoreBoardLabel();
   }
 
   public setWorldLabelsVisible(visible: boolean): void {
     for (const item of this.dynamicLabels) {
       item.sprite.visible = visible;
+    }
+    if (this.restoreBoardLabel) {
+      this.restoreBoardLabel.visible = visible;
     }
   }
 
@@ -819,6 +1084,38 @@ export class OpenWorldRegions {
 
     for (const m of this.npcMixers) {
       m.update(dt);
+    }
+
+    // NPC joy hop when receiving loved gift
+    for (const npc of this.npcMap.values()) {
+      if (npc.hopTimer > 0) {
+        npc.hopTimer = Math.max(0, npc.hopTimer - dt);
+        const hop = Math.abs(Math.sin(npc.hopTimer * Math.PI * 3.5)) * 0.55;
+        npc.mesh.position.y = hop;
+      } else if (npc.mesh.position.y !== 0) {
+        npc.mesh.position.y = 0;
+      }
+    }
+
+    // Restored fountain water splash animation (Stage 1+)
+    if (this.stage1Group.visible) {
+      for (const d of this.fountainDrops) {
+        const t = ((this.elapsed * d.speed + d.phase) % 1 + 1) % 1;
+        const r = 0.15 + t * 0.95;
+        const y = 1.65 + Math.sin(t * Math.PI) * 1.15 - t * 0.95;
+        d.mesh.position.set(42 + Math.cos(d.angle) * r, Math.max(0.55, y), Math.sin(d.angle) * r);
+        const sc = Math.sin(t * Math.PI) * 1.1 + 0.25;
+        d.mesh.scale.setScalar(sc);
+      }
+    }
+
+    // Town Windmill rotation (Stage 2+)
+    if (this.stage2Group.visible && this.townWindmillBlades) {
+      this.townWindmillBlades.rotation.z -= dt * 0.72;
+    }
+
+    if (this.restoreBoardLabel && this.restorationStage < 3) {
+      this.restoreBoardLabel.position.y = 2.55 + Math.abs(Math.sin(this.elapsed * 3.0)) * 0.16;
     }
 
     for (let i = 0; i < this.nightLanterns.length; i++) {

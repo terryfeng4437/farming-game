@@ -303,4 +303,18 @@ export class AudioManager {
   public playSleep(): void {
     this.playFromCategory('success', 0.38, 0.78, 0.84);
   }
+
+  /** Crisp shimmering high-pitched chime for Gold Star quality crits */
+  public playGoldCrit(): void {
+    if (this.muted) return;
+    this.unlock();
+    this.playFromCategory('success', 0.48, 1.26, 1.36);
+    window.setTimeout(() => this.playFromCategory('water', 0.28, 1.38, 1.52), 75);
+  }
+
+  public playAlmanacUnlock(): void {
+    if (this.muted) return;
+    this.unlock();
+    this.playFromCategory('success', 0.42, 1.12, 1.18);
+  }
 }

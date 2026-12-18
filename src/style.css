@@ -198,8 +198,9 @@ body,
 }
 
 .hud-right {
-  flex-wrap: nowrap;
-  flex-shrink: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: 56vw;
 }
 
 .wood-pill {
@@ -1024,6 +1025,382 @@ body,
   color: var(--wood-dark);
   font-size: 13px;
   font-weight: 800;
+}
+
+/* P1: Gold Star Quality Cards & Almanac Encyclopedia */
+.legendary-pill {
+  background: linear-gradient(180deg, rgba(227, 165, 32, 0.94), rgba(168, 108, 14, 0.94));
+  border-color: #ffe582;
+  color: #fffbe8;
+}
+
+.almanac-btn {
+  background: linear-gradient(180deg, #5d82a8 0%, #3d5d80 100%);
+  border-color: #253d57;
+}
+
+.gold-star-card {
+  position: relative;
+  border: 2px solid #e6aa1e !important;
+  background: linear-gradient(180deg, #fffdf0 0%, #fff4cc 100%) !important;
+  box-shadow: 0 4px 14px rgba(230, 170, 30, 0.25) !important;
+}
+
+.gold-star-badge {
+  position: absolute;
+  top: -8px;
+  right: 10px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #ffd84a 0%, #e09a0c 100%);
+  border: 1.5px solid #8a5600;
+  color: #3d2200;
+  font-size: 11px;
+  font-weight: 900;
+  box-shadow: 0 2px 6px rgba(138, 86, 0, 0.35);
+}
+
+.almanac-dialog {
+  width: min(860px, 96vw);
+}
+
+.almanac-header {
+  background: linear-gradient(180deg, #3c658a 0%, #264561 100%);
+}
+
+.almanac-top-bar {
+  padding: 12px 20px;
+  background: rgba(196, 152, 98, 0.14);
+  border-bottom: 1.5px solid rgba(181, 128, 70, 0.3);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.almanac-progress-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  color: var(--wood-dark);
+}
+
+.almanac-progress-track {
+  flex: 1 1 200px;
+  height: 12px;
+  border-radius: 999px;
+  background: rgba(94, 62, 32, 0.18);
+  border: 1.5px solid rgba(130, 88, 44, 0.35);
+  overflow: hidden;
+}
+
+.almanac-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #56a84c 0%, #e6b128 100%);
+  transition: width 0.25s ease;
+}
+
+.almanac-milestones {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 8px;
+}
+
+.milestone-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1.5px solid #c99c63;
+  background: #fffdf7;
+  color: var(--wood-dark);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  text-align: left;
+  transition: transform 0.1s ease, filter 0.12s ease;
+}
+
+.milestone-btn.claimable {
+  border-color: #d6980c;
+  background: linear-gradient(180deg, #fff5c4 0%, #ffe382 100%);
+  box-shadow: 0 2px 10px rgba(214, 152, 12, 0.35);
+}
+
+.milestone-btn.claimable:hover {
+  transform: translateY(-1px);
+  filter: brightness(1.04);
+}
+
+.milestone-btn.claimed {
+  border-color: #6ab05a;
+  background: #eefae9;
+  color: #2f6c2a;
+  cursor: default;
+}
+
+.milestone-btn:disabled:not(.claimed) {
+  opacity: 0.58;
+  cursor: not-allowed;
+}
+
+.almanac-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
+  gap: 10px;
+}
+
+.almanac-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 6px;
+  padding: 12px 10px;
+  border-radius: 14px;
+  background: #fffdf7;
+  border: 2px solid rgba(190, 145, 92, 0.52);
+  box-shadow: 0 3px 8px rgba(74, 46, 25, 0.07);
+}
+
+.almanac-card.locked {
+  background: #f2ead9;
+  border-style: dashed;
+  border-color: rgba(145, 112, 74, 0.45);
+}
+
+.almanac-card-icon {
+  width: 52px;
+  height: 52px;
+  border-radius: 12px;
+  background: #f8ecd2;
+  border: 1.5px solid #dec193;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 28px;
+}
+
+.almanac-card-icon img {
+  width: 40px;
+  height: 40px;
+  object-fit: contain;
+}
+
+.almanac-card.locked .almanac-card-icon img,
+.almanac-card.locked .almanac-card-icon span {
+  filter: brightness(0) opacity(0.35);
+}
+
+.almanac-card-name {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--wood-dark);
+}
+
+.almanac-card-meta {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+
+.almanac-gold-medal {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  font-size: 15px;
+  color: #e6a100;
+  text-shadow: 0 1px 4px rgba(230, 161, 0, 0.5);
+}
+
+/* P2: Town Restoration, NPC Friendship, Letters & Celebration */
+.inline-tab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  margin-left: 5px;
+  border-radius: 999px;
+  background: #d94b38;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.npc-dialog {
+  width: min(520px, 94vw);
+}
+
+.npc-friendship-bar {
+  padding: 12px 20px;
+  background: rgba(244, 203, 120, 0.16);
+  border-bottom: 1.5px solid rgba(181, 128, 70, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.npc-hearts-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.npc-hearts-icons {
+  font-size: 18px;
+  letter-spacing: 2px;
+}
+
+.npc-hearts-text {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--wood-dark);
+}
+
+.npc-perk-line {
+  font-size: 12px;
+  font-weight: 700;
+  color: #2f6c2a;
+}
+
+.npc-loved-line {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.npc-chat-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.restoration-dialog {
+  width: min(640px, 95vw);
+}
+
+.restoration-header {
+  background: linear-gradient(180deg, #b87624 0%, #875214 100%);
+}
+
+.restore-stage-card {
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: #fffdf7;
+  border: 2px solid rgba(190, 145, 92, 0.55);
+  margin-bottom: 12px;
+}
+
+.restore-stage-title {
+  font-size: 16px;
+  font-weight: 900;
+  color: var(--wood-dark);
+  margin-bottom: 4px;
+}
+
+.restore-stage-desc {
+  font-size: 13px;
+  color: var(--text-muted);
+  margin-bottom: 8px;
+}
+
+.restore-reward-pill {
+  padding: 7px 12px;
+  border-radius: 10px;
+  background: rgba(230, 175, 42, 0.18);
+  border: 1.5px solid rgba(201, 145, 22, 0.45);
+  color: #7c4d05;
+  font-size: 12.5px;
+  font-weight: 800;
+}
+
+.restore-req-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.restore-req-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: #fffdf7;
+  border: 1.5px solid rgba(190, 145, 92, 0.5);
+  flex-wrap: wrap;
+}
+
+.restore-req-row.done {
+  background: #f2fbf0;
+  border-color: #6ab05a;
+}
+
+.letter-card {
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: #fffdf6;
+  border: 2px solid rgba(186, 138, 82, 0.6);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.letter-card.unread {
+  border-color: #d6980c;
+  background: #fffbed;
+}
+
+.letter-body {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-dark);
+}
+
+.celebration-dialog {
+  width: min(520px, 94vw);
+}
+
+.celebration-header {
+  background: linear-gradient(180deg, #d99b1e 0%, #a66c0b 100%);
+}
+
+.confetti-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 900;
+}
+
+.confetti-piece {
+  position: absolute;
+  width: 10px;
+  height: 16px;
+  border-radius: 3px;
+  animation: confetti-fall 2.8s cubic-bezier(0.2, 0.6, 0.3, 1) forwards;
+}
+
+@keyframes confetti-fall {
+  0% {
+    transform: translateY(-20px) rotate(0deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(105vh) rotate(680deg);
+    opacity: 0;
+  }
 }
 
 .settings-dialog {

@@ -1,4 +1,12 @@
+import {
+  ALMANAC_CATEGORIES,
+  ALMANAC_ENTRIES,
+  ALMANAC_MILESTONES,
+  type AlmanacCategory,
+} from '../config/almanac';
 import { CROP_ORDER, CROPS, type CropId } from '../config/crops';
+import { NPCS, type NpcId } from '../config/npcs';
+import { getRestorationStageDef } from '../config/restoration';
 import { DISH_ORDER, DISHES, type DishId } from '../config/cooking';
 import {
   FURNITURE,
@@ -25,6 +33,7 @@ import {
   MALT_DRINK_SELL_PRICE,
   RECIPES,
   type RecipeId,
+  type SprinklerKind,
   type ToolUpgradeKey,
 } from '../config/recipes';
 import { AudioManager } from '../core/AudioManager';
@@ -41,7 +50,15 @@ import {
   type TranslationKey,
 } from '../i18n';
 
-export type HotbarSlotId = 'hoe' | 'bucket' | 'axe' | 'pickaxe' | 'harvest' | CropId;
+export type HotbarSlotId =
+  | 'hoe'
+  | 'bucket'
+  | 'axe'
+  | 'pickaxe'
+  | 'harvest'
+  | CropId
+  | 'sprinkler_basic'
+  | 'sprinkler_quality';
 
 export interface HotbarSlotDef {
   id: HotbarSlotId;
@@ -50,6 +67,7 @@ export interface HotbarSlotDef {
   imgSrc?: string;
   upgradedImgSrc?: string;
   toolUpgradeKey?: ToolUpgradeKey;
+  sprinklerKind?: SprinklerKind;
   emoji?: string;
   cropId?: CropId;
 }
@@ -86,6 +104,22 @@ export const HOTBAR_SLOTS: HotbarSlotDef[] = [
   { id: 'pumpkin', key: '8', labelKey: 'seed.pumpkin', emoji: CROPS.pumpkin.icon, cropId: 'pumpkin' },
   { id: 'tomato', key: '9', labelKey: 'seed.tomato', emoji: CROPS.tomato.icon, cropId: 'tomato' },
   { id: 'carrot', key: '0', labelKey: 'seed.carrot', emoji: CROPS.carrot.icon, cropId: 'carrot' },
+  { id: 'watermelon', key: '[', labelKey: 'seed.watermelon', emoji: CROPS.watermelon.icon, cropId: 'watermelon' },
+  { id: 'corn', key: ']', labelKey: 'seed.corn', emoji: CROPS.corn.icon, cropId: 'corn' },
+  {
+    id: 'sprinkler_basic',
+    key: '-',
+    labelKey: 'tool.sprinkler_basic',
+    emoji: '🚿',
+    sprinklerKind: 'basic',
+  },
+  {
+    id: 'sprinkler_quality',
+    key: '=',
+    labelKey: 'tool.sprinkler_quality',
+    emoji: '✨',
+    sprinklerKind: 'quality',
+  },
 ];
 
 export interface HUDCallbacks {
@@ -95,8 +129,12 @@ export interface HUDCallbacks {
   onResetSave: () => void;
   onCraftRecipe: (recipeId: RecipeId) => void;
   onCookDish: (dishId: DishId) => void;
-  onEatDish: (dishId: DishId) => void;
+  onEatDish: (dishId: DishId, isGold?: boolean) => void;
   onSubmitOrder: (orderId: string) => void;
+  onClaimAlmanacMilestone?: (pct: 25 | 50 | 75 | 100) => void;
+  onDonateRestoration?: (reqId: string) => void;
+  onGiveGift?: (npcId: NpcId, itemKey: ItemKey, isGold: boolean) => void;
+  onClaimLetter?: (letterId: string) => void;
   onFastForwardTime?: () => void;
   onToggleWeather?: () => void;
   onToggleDecorateMode?: () => void;
@@ -114,6 +152,9 @@ export class HUD {
   private activeSlot: HotbarSlotId = 'hoe';
   private activeShopTab: 'buy' | 'sell' | 'furniture' = 'buy';
   private activeCraftTab: 'upgrade' | 'facility' = 'upgrade';
+  private activeAlmanacTab: AlmanacCategory = 'crops';
+  private activeMailboxTab: 'orders' | 'letters' = 'orders';
+  private activeNpcId: NpcId | null = null;
   private isIndoors = false;
   private decorateMode = false;
   private selectedDecorateId: FurnitureId | null = null;
@@ -122,6 +163,10 @@ export class HUD {
   private cookOpen = false;
   private ordersOpen = false;
   private bagOpen = false;
+  private almanacOpen = false;
+  private giftOpen = false;
+  private restorationOpen = false;
+  private celebrationOpen = false;
   private fishingOpen = false;
   private travelOpen = false;
   private npcChatOpen = false;
@@ -159,6 +204,14 @@ export class HUD {
   private readonly elMilk = document.getElementById('hud-milk')!;
   private readonly elCozyPill = document.getElementById('hud-cozy-pill')!;
   private readonly elCozy = document.getElementById('hud-cozy')!;
+  private readonly elLegendaryPill = document.getElementById('hud-legendary-pill')!;
+  private readonly elAlmanacModal = document.getElementById('almanac-modal')!;
+  private readonly elAlmanacProgressText = document.getElementById('almanac-progress-text')!;
+  private readonly elAlmanacProgressFill = document.getElementById('almanac-progress-fill')!;
+  private readonly elAlmanacGoldChance = document.getElementById('almanac-gold-chance')!;
+  private readonly elAlmanacMilestones = document.getElementById('almanac-milestones')!;
+  private readonly elAlmanacTabs = document.getElementById('almanac-tabs')!;
+  private readonly elAlmanacGrid = document.getElementById('almanac-grid')!;
   private readonly elIndoorControls = document.getElementById('indoor-controls')!;
   private readonly elBtnDecorate = document.getElementById('btn-decorate-toggle')!;
   private readonly elBtnDecorateLabel = document.getElementById('btn-decorate-label')!;
@@ -203,6 +256,12 @@ export class HUD {
   private readonly elOrdersModal = document.getElementById('orders-modal')!;
   private readonly elOrdersGold = document.getElementById('orders-gold')!;
   private readonly elOrdersList = document.getElementById('orders-list')!;
+  private readonly elTabMailboxOrders = document.getElementById('tab-mailbox-orders')!;
+  private readonly elTabMailboxLetters = document.getElementById('tab-mailbox-letters')!;
+  private readonly elTabLettersBadge = document.getElementById('tab-letters-badge')!;
+  private readonly elMailboxOrdersPanel = document.getElementById('mailbox-orders-panel')!;
+  private readonly elMailboxLettersPanel = document.getElementById('mailbox-letters-panel')!;
+  private readonly elLettersList = document.getElementById('letters-list')!;
 
   private readonly elBagModal = document.getElementById('bag-modal')!;
   private readonly elBagStamina = document.getElementById('bag-stamina')!;
@@ -220,8 +279,26 @@ export class HUD {
   private readonly elTravelGrid = document.getElementById('travel-grid')!;
   private readonly elNpcChatModal = document.getElementById('npc-chat-modal')!;
   private readonly elNpcChatName = document.getElementById('npc-chat-name')!;
+  private readonly elNpcChatRole = document.getElementById('npc-chat-role')!;
   private readonly elNpcChatIcon = document.getElementById('npc-chat-icon')!;
   private readonly elNpcChatText = document.getElementById('npc-chat-text')!;
+  private readonly elNpcHeartsIcons = document.getElementById('npc-hearts-icons')!;
+  private readonly elNpcHeartsText = document.getElementById('npc-hearts-text')!;
+  private readonly elNpcPerkLine = document.getElementById('npc-perk-line')!;
+  private readonly elNpcLovedLine = document.getElementById('npc-loved-line')!;
+  private readonly elBtnNpcGift = document.getElementById('btn-npc-gift') as HTMLButtonElement;
+  private readonly elBtnNpcShop = document.getElementById('btn-npc-shop') as HTMLButtonElement;
+
+  private readonly elGiftModal = document.getElementById('gift-modal')!;
+  private readonly elGiftTitle = document.getElementById('gift-modal-title')!;
+  private readonly elGiftList = document.getElementById('gift-list')!;
+
+  private readonly elRestorationModal = document.getElementById('restoration-modal')!;
+  private readonly elRestoreStageBadge = document.getElementById('restore-stage-badge')!;
+  private readonly elRestoreContent = document.getElementById('restore-content')!;
+
+  private readonly elCelebrationModal = document.getElementById('celebration-modal')!;
+  private readonly elConfettiLayer = document.getElementById('confetti-layer')!;
 
   private readonly elSettingsModal = document.getElementById('settings-modal')!;
   private readonly elVolumeSlider = document.getElementById('setting-volume') as HTMLInputElement;
@@ -292,6 +369,10 @@ export class HUD {
       this.cookOpen ||
       this.ordersOpen ||
       this.bagOpen ||
+      this.almanacOpen ||
+      this.giftOpen ||
+      this.restorationOpen ||
+      this.celebrationOpen ||
       this.fishingOpen ||
       this.travelOpen ||
       this.npcChatOpen ||
@@ -372,6 +453,10 @@ export class HUD {
     this.cookOpen = false;
     this.ordersOpen = false;
     this.bagOpen = false;
+    this.almanacOpen = false;
+    this.giftOpen = false;
+    this.restorationOpen = false;
+    this.celebrationOpen = false;
     this.stopFishingLoop();
     this.fishingOpen = false;
     this.travelOpen = false;
@@ -382,6 +467,10 @@ export class HUD {
     this.elCookModal.classList.add('hidden');
     this.elOrdersModal.classList.add('hidden');
     this.elBagModal.classList.add('hidden');
+    this.elAlmanacModal.classList.add('hidden');
+    this.elGiftModal.classList.add('hidden');
+    this.elRestorationModal.classList.add('hidden');
+    this.elCelebrationModal.classList.add('hidden');
     this.elFishingModal.classList.add('hidden');
     this.elTravelModal.classList.add('hidden');
     this.elNpcChatModal.classList.add('hidden');
@@ -423,9 +512,10 @@ export class HUD {
     this.renderCookModal();
   }
 
-  public openOrders(): void {
+  public openOrders(tab: 'orders' | 'letters' = 'orders'): void {
     this.closeAllModals(true);
     this.ordersOpen = true;
+    this.activeMailboxTab = tab;
     this.elOrdersModal.classList.remove('hidden');
     this.audio.playClick();
     this.renderOrdersModal();
@@ -437,6 +527,14 @@ export class HUD {
     this.elBagModal.classList.remove('hidden');
     this.audio.playClick();
     this.renderBagModal();
+  }
+
+  public openAlmanac(): void {
+    this.closeAllModals(true);
+    this.almanacOpen = true;
+    this.elAlmanacModal.classList.remove('hidden');
+    this.audio.playClick();
+    this.renderAlmanacModal();
   }
 
   public openTravelModal(): void {
@@ -462,14 +560,88 @@ export class HUD {
     }
   }
 
-  public openNpcChat(name: string, icon: string, text: string): void {
+  public openNpcDialog(npcId: NpcId, customText?: string): void {
     this.closeAllModals(true);
+    this.activeNpcId = npcId;
     this.npcChatOpen = true;
-    this.elNpcChatName.textContent = name;
-    this.elNpcChatIcon.textContent = icon;
+    const cfg = NPCS[npcId];
+    const s = this.economy.getState();
+    const cozy = this.economy.getCozyScore();
+    const text =
+      customText ??
+      t(cfg.chatKeys[Math.floor(Math.random() * cfg.chatKeys.length)], {
+        day: s.day,
+        cozy,
+      });
+
+    this.elNpcChatName.textContent = t(cfg.nameKey);
+    this.elNpcChatRole.textContent = t(cfg.roleKey);
+    this.elNpcChatIcon.textContent = cfg.icon;
     this.elNpcChatText.textContent = text;
+    this.renderNpcFriendshipHeader(npcId);
     this.elNpcChatModal.classList.remove('hidden');
     this.audio.playClick();
+  }
+
+  private renderNpcFriendshipHeader(npcId: NpcId): void {
+    const cfg = NPCS[npcId];
+    const entry = this.economy.getNpcEntry(npcId);
+    const hearts = this.economy.getNpcHearts(npcId);
+    this.elNpcHeartsIcons.textContent = '❤️'.repeat(hearts) + '🤍'.repeat(5 - hearts);
+    this.elNpcHeartsText.textContent = t('npc.heartsLabel', {
+      hearts,
+      pts: entry.points,
+    });
+    this.elNpcPerkLine.textContent = t(cfg.perkKey);
+    if (entry.knownLoved.length > 0) {
+      const names = entry.knownLoved.map((k) => `${getItemMeta(k).icon}${getItemMeta(k).name}`).join(' · ');
+      this.elNpcLovedLine.textContent = t('npc.knownLoved', { list: names });
+    } else {
+      this.elNpcLovedLine.textContent = t('npc.knownLovedNone');
+    }
+
+    this.elBtnNpcGift.disabled = entry.giftedToday;
+    this.elBtnNpcGift.textContent = entry.giftedToday ? t('npc.btnGiftedToday') : t('npc.btnGift');
+    this.elBtnNpcShop.classList.toggle('hidden', npcId === 'mayor');
+  }
+
+  public openGiftPicker(npcId: NpcId): void {
+    this.closeAllModals(true);
+    this.activeNpcId = npcId;
+    this.giftOpen = true;
+    this.elGiftModal.classList.remove('hidden');
+    this.audio.playClick();
+    this.renderGiftPicker();
+  }
+
+  public openRestorationModal(): void {
+    this.closeAllModals(true);
+    this.restorationOpen = true;
+    this.elRestorationModal.classList.remove('hidden');
+    this.audio.playClick();
+    this.renderRestorationModal();
+  }
+
+  public openCelebrationModal(): void {
+    this.closeAllModals(true);
+    this.celebrationOpen = true;
+    this.elCelebrationModal.classList.remove('hidden');
+    this.launchConfetti();
+  }
+
+  public launchConfetti(): void {
+    const colors = ['#ffd84a', '#ff6b6b', '#56c8f0', '#6be36b', '#ff99cc', '#ffa94d'];
+    for (let i = 0; i < 75; i++) {
+      const piece = document.createElement('div');
+      piece.className = 'confetti-piece';
+      piece.style.left = `${Math.random() * 100}%`;
+      piece.style.top = `${-10 - Math.random() * 120}px`;
+      piece.style.background = colors[i % colors.length];
+      piece.style.animationDelay = `${Math.random() * 0.65}s`;
+      piece.style.animationDuration = `${2.2 + Math.random() * 1.4}s`;
+      this.elConfettiLayer.appendChild(piece);
+      window.setTimeout(() => piece.remove(), 4200);
+    }
   }
 
   public openFishingMiniGame(): void {
@@ -700,10 +872,13 @@ export class HUD {
     this.elEgg.textContent = String(s.produce.egg);
     this.elMilk.textContent = String(s.produce.milk);
     this.elCozy.textContent = String(this.economy.getCozyScore());
+    this.elLegendaryPill.classList.toggle('hidden', !s.almanac.legendaryBadge);
 
     const pendingOrders = this.economy.getPendingOrderCount();
-    this.elOrdersBadge.textContent = String(pendingOrders);
-    this.elOrdersBadge.classList.toggle('hidden', pendingOrders <= 0);
+    const unreadLetters = this.economy.getUnreadLetterCount();
+    const totalMailAlerts = pendingOrders + unreadLetters;
+    this.elOrdersBadge.textContent = String(totalMailAlerts);
+    this.elOrdersBadge.classList.toggle('hidden', totalMailAlerts <= 0);
 
     const pct = Math.max(0, Math.min(100, (s.stamina / Math.max(1, s.maxStamina)) * 100));
     this.elStaminaFill.style.width = `${pct}%`;
@@ -726,6 +901,10 @@ export class HUD {
     if (this.cookOpen) this.renderCookModal();
     if (this.ordersOpen) this.renderOrdersModal();
     if (this.bagOpen) this.renderBagModal();
+    if (this.almanacOpen) this.renderAlmanacModal();
+    if (this.giftOpen) this.renderGiftPicker();
+    if (this.restorationOpen) this.renderRestorationModal();
+    if (this.npcChatOpen && this.activeNpcId) this.renderNpcFriendshipHeader(this.activeNpcId);
     if (this.decorateMode) this.renderDecorateBar();
   }
 
@@ -778,16 +957,38 @@ export class HUD {
       if (e.target === this.elCookModal) this.closeAllModals(false);
     });
 
-    document.getElementById('btn-orders')!.addEventListener('click', () => this.openOrders());
+    document.getElementById('btn-orders')!.addEventListener('click', () => {
+      const hasLetters = this.economy.getUnreadLetterCount() > 0;
+      this.openOrders(hasLetters ? 'letters' : 'orders');
+    });
     document.getElementById('btn-orders-close')!.addEventListener('click', () => this.closeAllModals(false));
     this.elOrdersModal.addEventListener('click', (e) => {
       if (e.target === this.elOrdersModal) this.closeAllModals(false);
+    });
+    this.elTabMailboxOrders.addEventListener('click', () => {
+      this.activeMailboxTab = 'orders';
+      this.audio.playSwitch();
+      this.renderOrdersModal();
+    });
+    this.elTabMailboxLetters.addEventListener('click', () => {
+      this.activeMailboxTab = 'letters';
+      this.audio.playSwitch();
+      this.renderOrdersModal();
     });
 
     document.getElementById('btn-bag')!.addEventListener('click', () => this.openBag());
     document.getElementById('btn-bag-close')!.addEventListener('click', () => this.closeAllModals(false));
     this.elBagModal.addEventListener('click', (e) => {
       if (e.target === this.elBagModal) this.closeAllModals(false);
+    });
+
+    document.getElementById('btn-almanac')!.addEventListener('click', () => {
+      if (this.almanacOpen) this.closeAllModals(false);
+      else this.openAlmanac();
+    });
+    document.getElementById('btn-almanac-close')!.addEventListener('click', () => this.closeAllModals(false));
+    this.elAlmanacModal.addEventListener('click', (e) => {
+      if (e.target === this.elAlmanacModal) this.closeAllModals(false);
     });
 
     document.getElementById('btn-fishing-close')!.addEventListener('click', () => this.closeAllModals(false));
@@ -801,6 +1002,26 @@ export class HUD {
     this.elNpcChatModal.addEventListener('click', (e) => {
       if (e.target === this.elNpcChatModal) this.closeAllModals(false);
     });
+    this.elBtnNpcGift.addEventListener('click', () => {
+      if (this.activeNpcId) this.openGiftPicker(this.activeNpcId);
+    });
+    this.elBtnNpcShop.addEventListener('click', () => {
+      const npc = this.activeNpcId;
+      if (npc === 'seed') this.openShop('buy');
+      else if (npc === 'carpenter') this.openShop('furniture');
+    });
+
+    document.getElementById('btn-gift-close')!.addEventListener('click', () => this.closeAllModals(false));
+    this.elGiftModal.addEventListener('click', (e) => {
+      if (e.target === this.elGiftModal) this.closeAllModals(false);
+    });
+
+    document.getElementById('btn-restore-close')!.addEventListener('click', () => this.closeAllModals(false));
+    this.elRestorationModal.addEventListener('click', (e) => {
+      if (e.target === this.elRestorationModal) this.closeAllModals(false);
+    });
+
+    document.getElementById('btn-celebrate-ok')!.addEventListener('click', () => this.closeAllModals(false));
 
     // Settings Modal triggers & controls
     document.getElementById('btn-settings')!.addEventListener('click', () => {
@@ -1007,13 +1228,29 @@ export class HUD {
         }
         return;
       }
+      if (e.code === 'KeyK') {
+        e.preventDefault();
+        if (this.almanacOpen) {
+          this.closeAllModals(false);
+        } else if (!this.isModalOpen()) {
+          this.openAlmanac();
+        }
+        return;
+      }
       if (this.isModalOpen()) return;
 
       let idx = -1;
       if (e.key >= '1' && e.key <= '9') idx = Number(e.key) - 1;
       else if (e.key === '0') idx = 9;
+      else if (e.key === '[') idx = 10;
+      else if (e.key === ']') idx = 11;
+      else if (e.key === '-') idx = 12;
+      else if (e.key === '=') idx = 13;
       if (idx >= 0 && idx < HOTBAR_SLOTS.length) {
-        this.setActiveSlot(HOTBAR_SLOTS[idx].id);
+        const target = HOTBAR_SLOTS[idx];
+        if (!target.cropId || this.economy.isCropUnlocked(target.cropId) || this.economy.getSeedCount(target.cropId) > 0) {
+          this.setActiveSlot(target.id);
+        }
       }
     });
   }
@@ -1021,6 +1258,14 @@ export class HUD {
   private renderHotbar(): void {
     this.elHotbar.innerHTML = '';
     for (const slot of HOTBAR_SLOTS) {
+      // Hide Stage-1 locked seeds (watermelon/corn) until unlocked or owned
+      if (
+        slot.cropId &&
+        !this.economy.isCropUnlocked(slot.cropId) &&
+        this.economy.getSeedCount(slot.cropId) <= 0
+      ) {
+        continue;
+      }
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'hotbar-slot';
@@ -1035,6 +1280,10 @@ export class HUD {
       let badgeHtml = '';
       if (slot.cropId) {
         const count = this.economy.getSeedCount(slot.cropId);
+        badgeHtml = `<span class="slot-badge">${count}</span>`;
+        if (count <= 0) btn.classList.add('empty-stock');
+      } else if (slot.sprinklerKind) {
+        const count = this.economy.getSprinklerCount(slot.sprinklerKind);
         badgeHtml = `<span class="slot-badge">${count}</span>`;
         if (count <= 0) btn.classList.add('empty-stock');
       } else if (isUpgraded) {
@@ -1075,9 +1324,12 @@ export class HUD {
     for (const cropId of CROP_ORDER) {
       const cfg = CROPS[cropId];
       const cropName = getCropName(cropId);
+      const unlocked = this.economy.isCropUnlocked(cropId);
       const ownedSeeds = this.economy.getSeedCount(cropId);
-      const canBuy1 = gold >= cfg.seedPrice;
-      const canBuy5 = gold >= cfg.seedPrice * 5;
+      const seedPrice = this.economy.getSeedPrice(cropId);
+      const sellPrice = this.economy.getCropSellPrice(cropId);
+      const canBuy1 = unlocked && gold >= seedPrice;
+      const canBuy5 = unlocked && gold >= seedPrice * 5;
 
       const card = document.createElement('div');
       card.className = 'shop-card';
@@ -1086,14 +1338,18 @@ export class HUD {
           <div class="shop-item-icon">${cfg.icon}</div>
           <div class="shop-item-info">
             <div class="shop-item-name">${t('shop.seedTitle', { name: cropName })}</div>
-            <div class="shop-item-meta">${t('shop.seedMeta', { days: cfg.daysToMature, price: cfg.seedPrice, sell: cfg.sellPrice })}</div>
+            <div class="shop-item-meta">${
+              unlocked
+                ? t('shop.seedMeta', { days: cfg.daysToMature, price: seedPrice, sell: sellPrice })
+                : t('restore.lockedSeedHint')
+            }</div>
           </div>
         </div>
         <div class="shop-card-actions">
           <span class="stock-tag">${t('shop.ownedSeeds', { count: ownedSeeds })}</span>
           <div class="btn-group">
-            <button type="button" class="action-btn primary-btn" data-buy="1" ${canBuy1 ? '' : 'disabled'}>${t('shop.buy1', { cost: cfg.seedPrice })}</button>
-            <button type="button" class="action-btn gold-btn" data-buy="5" ${canBuy5 ? '' : 'disabled'}>${t('shop.buy5', { cost: cfg.seedPrice * 5 })}</button>
+            <button type="button" class="action-btn primary-btn" data-buy="1" ${canBuy1 ? '' : 'disabled'}>${t('shop.buy1', { cost: seedPrice })}</button>
+            <button type="button" class="action-btn gold-btn" data-buy="5" ${canBuy5 ? '' : 'disabled'}>${t('shop.buy5', { cost: seedPrice * 5 })}</button>
           </div>
         </div>
       `;
@@ -1127,12 +1383,14 @@ export class HUD {
       unitPrice: number,
       count: number,
       onSellOne: () => void,
-      onSellAll: () => void
+      onSellAll: () => void,
+      isGold = false
     ) => {
       hasAny = true;
       const card = document.createElement('div');
-      card.className = 'shop-card';
+      card.className = `shop-card ${isGold ? 'gold-star-card' : ''}`;
       card.innerHTML = `
+        ${isGold ? `<span class="gold-star-badge">${t('gold.badge')}</span>` : ''}
         <div class="shop-card-top">
           <div class="shop-item-icon">${iconHtml}</div>
           <div class="shop-item-info">
@@ -1152,6 +1410,38 @@ export class HUD {
       card.querySelector('[data-sell="all"]')?.addEventListener('click', onSellAll);
       this.elSellList.appendChild(card);
     };
+
+    // Gold Star Quality items (1.5x value, shown prominently first!)
+    for (const [rawKey, count] of Object.entries(s.goldInventory)) {
+      if (count <= 0) continue;
+      const key = rawKey as ItemKey;
+      const meta = getItemMeta(key);
+      if (meta.sellPrice <= 0) continue;
+      const goldUnitPrice = EconomySystem.getGoldSellPrice(meta.sellPrice);
+      const iconHtml = key in DISHES ? this.renderDishIconHtml(key as DishId) : meta.icon;
+      const goldDisplayName = `${t('gold.prefix')} ${meta.name}`;
+      appendSellCard(
+        iconHtml,
+        `${goldDisplayName} <small style="color:#b77706;font-weight:800">${t('gold.sellTag')}</small>`,
+        goldUnitPrice,
+        count,
+        () => {
+          const res = this.economy.sellGoldItem(key, 1);
+          if (res.ok) {
+            this.audio.playSuccess();
+            this.showToast(t('toast.sellItem', { count: 1, name: goldDisplayName, earned: res.earned }));
+          }
+        },
+        () => {
+          const res = this.economy.sellGoldItem(key, count);
+          if (res.ok) {
+            this.audio.playSuccess();
+            this.showToast(t('toast.sellItem', { count: res.sold, name: goldDisplayName, earned: res.earned }));
+          }
+        },
+        true
+      );
+    }
 
     if (s.maltDrinks > 0) {
       const count = s.maltDrinks;
@@ -1181,12 +1471,11 @@ export class HUD {
     for (const dishId of DISH_ORDER) {
       const count = s.dishes[dishId] ?? 0;
       if (count <= 0) continue;
-      const cfg = DISHES[dishId];
       const name = getDishName(dishId);
       appendSellCard(
         this.renderDishIconHtml(dishId),
         `${name} <small style="color:#c1591f;font-weight:700">${t('shop.tagDish')}</small>`,
-        cfg.sellPrice,
+        this.economy.getDishSellPrice(dishId),
         count,
         () => {
           const res = this.economy.sellDish(dishId, 1);
@@ -1267,7 +1556,7 @@ export class HUD {
       appendSellCard(
         cfg.icon,
         name,
-        cfg.sellPrice,
+        this.economy.getCropSellPrice(cropId),
         count,
         () => {
           const res = this.economy.sellCrop(cropId, 1);
@@ -1304,7 +1593,8 @@ export class HUD {
       const cfg = FURNITURE[fid];
       const name = getFurnitureName(fid);
       const owned = this.economy.getFurnitureOwnedCount(fid);
-      const canBuy = gold >= cfg.price;
+      const price = this.economy.getFurniturePrice(fid);
+      const canBuy = gold >= price;
 
       const card = document.createElement('div');
       card.className = 'shop-card';
@@ -1313,12 +1603,12 @@ export class HUD {
           <div class="shop-item-icon"><img class="furniture-icon-img" src="${cfg.iconUrl}" alt="${name}" /></div>
           <div class="shop-item-info">
             <div class="shop-item-name">${name}</div>
-            <div class="shop-item-meta">${t('shop.furnMeta', { cozy: cfg.cozy, w: cfg.sizeX, d: cfg.sizeZ, price: cfg.price })}</div>
+            <div class="shop-item-meta">${t('shop.furnMeta', { cozy: cfg.cozy, w: cfg.sizeX, d: cfg.sizeZ, price })}</div>
           </div>
         </div>
         <div class="shop-card-actions">
           <span class="stock-tag">${t('shop.furnOwned', { count: owned })}</span>
-          <button type="button" class="action-btn primary-btn" data-buy-furn="${fid}" ${canBuy ? '' : 'disabled'}>${t('shop.buyFurn', { price: cfg.price })}</button>
+          <button type="button" class="action-btn primary-btn" data-buy-furn="${fid}" ${canBuy ? '' : 'disabled'}>${t('shop.buyFurn', { price })}</button>
         </div>
       `;
       card.querySelector('[data-buy-furn]')?.addEventListener('click', () => {
@@ -1409,6 +1699,23 @@ export class HUD {
           );
         }
 
+        const isRepeatable = Boolean(recipe.repeatable);
+        const ownedSprinkler = recipe.sprinklerKind
+          ? this.economy.getSprinklerCount(recipe.sprinklerKind)
+          : 0;
+        const statusTag = done
+          ? `<span class="done-tag">${category === 'upgrade' ? t('craft.doneUpgrade') : t('craft.doneFacility')}</span>`
+          : isRepeatable
+            ? `<span class="stock-tag">${t('craft.ownedCount', { count: ownedSprinkler })}</span>`
+            : `<span class="stock-tag">${affordable ? t('craft.ready') : t('craft.missing')}</span>`;
+        const btnLabel = done
+          ? t('craft.btnDone')
+          : isRepeatable
+            ? t('craft.btnCraftMore')
+            : category === 'upgrade'
+              ? t('craft.btnUpgrade')
+              : t('craft.btnBuild');
+
         const card = document.createElement('div');
         card.className = `shop-card ${done ? 'completed-card' : ''}`;
         card.innerHTML = `
@@ -1421,15 +1728,11 @@ export class HUD {
           </div>
           <div class="cost-chips">${chips.join('')}</div>
           <div class="shop-card-actions">
-            ${
-              done
-                ? `<span class="done-tag">${category === 'upgrade' ? t('craft.doneUpgrade') : t('craft.doneFacility')}</span>`
-                : `<span class="stock-tag">${affordable ? t('craft.ready') : t('craft.missing')}</span>`
-            }
+            ${statusTag}
             <button type="button" class="action-btn ${affordable ? 'primary-btn' : ''}" data-craft="${recipe.id}" ${
               done || !affordable ? 'disabled' : ''
             }>
-              ${done ? t('craft.btnDone') : category === 'upgrade' ? t('craft.btnUpgrade') : t('craft.btnBuild')}
+              ${btnLabel}
             </button>
           </div>
         `;
@@ -1488,6 +1791,16 @@ export class HUD {
   }
 
   private renderOrdersModal(): void {
+    this.elTabMailboxOrders.classList.toggle('active', this.activeMailboxTab === 'orders');
+    this.elTabMailboxLetters.classList.toggle('active', this.activeMailboxTab === 'letters');
+    this.elMailboxOrdersPanel.classList.toggle('hidden', this.activeMailboxTab !== 'orders');
+    this.elMailboxLettersPanel.classList.toggle('hidden', this.activeMailboxTab !== 'letters');
+
+    const unreadLetters = this.economy.getUnreadLetterCount();
+    this.elTabLettersBadge.textContent = String(unreadLetters);
+    this.elTabLettersBadge.classList.toggle('hidden', unreadLetters <= 0);
+
+    // 1. Daily Orders list
     this.elOrdersList.innerHTML = '';
     const orders = this.economy.getState().orders;
 
@@ -1495,6 +1808,7 @@ export class HUD {
       const tpl = ORDER_TEMPLATES.find((o) => o.id === order.templateId);
       if (!tpl) continue;
       const ready = !order.completed && this.economy.hasItems(tpl.items);
+      const reward = this.economy.getOrderReward(tpl.reward);
 
       const chips = (Object.keys(tpl.items) as ItemKey[]).map((key) => {
         const need = tpl.items[key] ?? 0;
@@ -1514,7 +1828,7 @@ export class HUD {
               <div class="order-quote">“${getOrderTitleText(tpl.id)}”</div>
             </div>
           </div>
-          <div class="order-reward-pill">${t('orders.reward', { reward: tpl.reward })}</div>
+          <div class="order-reward-pill">${t('orders.reward', { reward })}</div>
         </div>
         <div class="cost-chips">${chips.join('')}</div>
         <div class="shop-card-actions">
@@ -1535,6 +1849,196 @@ export class HUD {
       });
       this.elOrdersList.appendChild(card);
     }
+
+    // 2. Villager Letters list
+    this.elLettersList.innerHTML = '';
+    const letters = this.economy.getState().letters;
+    if (letters.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'empty-sell-note';
+      empty.textContent = t('letters.empty');
+      this.elLettersList.appendChild(empty);
+      return;
+    }
+
+    for (const letter of letters) {
+      const npc = NPCS[letter.npcId];
+      const npcName = t(npc.nameKey);
+      const titleKey = `letters.${letter.npcId}${letter.milestone}.title` as TranslationKey;
+      const bodyKey = `letters.${letter.npcId}${letter.milestone}.body` as TranslationKey;
+      const rewardKey = `letters.${letter.npcId}${letter.milestone}.reward` as TranslationKey;
+
+      const card = document.createElement('div');
+      card.className = `letter-card ${letter.claimed ? '' : 'unread'}`;
+      card.innerHTML = `
+        <div class="order-header">
+          <div class="order-npc">
+            <div class="order-npc-icon">${npc.icon}</div>
+            <div>
+              <div class="order-npc-name">${t(titleKey)}</div>
+              <div class="order-quote">${t('letters.from', { name: npcName })}</div>
+            </div>
+          </div>
+          <div class="order-reward-pill">🎁 ${t(rewardKey)}</div>
+        </div>
+        <p class="letter-body">${t(bodyKey)}</p>
+        <div class="shop-card-actions">
+          <span class="${letter.claimed ? 'done-tag' : 'stock-tag'}">${letter.claimed ? t('letters.claimedTag') : '✉️'}</span>
+          <button type="button" class="action-btn ${letter.claimed ? '' : 'gold-btn'}" data-claim-letter="${letter.id}" ${
+            letter.claimed ? 'disabled' : ''
+          }>${letter.claimed ? t('letters.claimedTag') : t('letters.claimBtn')}</button>
+        </div>
+      `;
+      card.querySelector('[data-claim-letter]')?.addEventListener('click', () => {
+        this.callbacks.onClaimLetter?.(letter.id);
+      });
+      this.elLettersList.appendChild(card);
+    }
+  }
+
+  private renderGiftPicker(): void {
+    if (!this.activeNpcId) return;
+    const npcId = this.activeNpcId;
+    const cfg = NPCS[npcId];
+    const entry = this.economy.getNpcEntry(npcId);
+    this.elGiftTitle.textContent = t('npc.giftTitle', { name: t(cfg.nameKey) });
+    this.elGiftList.innerHTML = '';
+
+    const giftableKeys: ItemKey[] = [
+      ...DISH_ORDER,
+      ...CROP_ORDER,
+      ...WILD_ITEM_ORDER,
+      'egg',
+      'milk',
+      'malt',
+    ];
+
+    let hasAny = false;
+    const addGiftCard = (key: ItemKey, count: number, isGold: boolean) => {
+      hasAny = true;
+      const meta = getItemMeta(key);
+      const isKnownLoved = entry.knownLoved.includes(key);
+      const iconHtml = key in DISHES ? this.renderDishIconHtml(key as DishId) : meta.icon;
+      const card = document.createElement('div');
+      card.className = `shop-card ${isGold ? 'gold-star-card' : ''}`;
+      card.innerHTML = `
+        ${isGold ? `<span class="gold-star-badge">${t('gold.badge')}</span>` : ''}
+        <div class="shop-card-top">
+          <div class="shop-item-icon">${iconHtml}</div>
+          <div class="shop-item-info">
+            <div class="shop-item-name">${isGold ? `${t('gold.prefix')} ` : ''}${meta.name} ${isKnownLoved ? `<small style="color:#d6336c">${t('npc.giftLovedTag')}</small>` : ''}</div>
+            <div class="shop-item-meta">${t('shop.bagCount', { count })}</div>
+          </div>
+        </div>
+        <div class="shop-card-actions">
+          <span class="stock-tag">×${count}</span>
+          <button type="button" class="action-btn ${isKnownLoved || isGold ? 'gold-btn' : 'primary-btn'}" data-send-gift="1">${t('npc.giftSendBtn')}</button>
+        </div>
+      `;
+      card.querySelector('[data-send-gift]')?.addEventListener('click', () => {
+        this.callbacks.onGiveGift?.(npcId, key, isGold);
+      });
+      this.elGiftList.appendChild(card);
+    };
+
+    for (const k of giftableKeys) {
+      const goldCnt = this.economy.getGoldItemCount(k);
+      if (goldCnt > 0) addGiftCard(k, goldCnt, true);
+      const normCnt = this.economy.getNormalItemCount(k);
+      if (normCnt > 0) addGiftCard(k, normCnt, false);
+    }
+
+    if (!hasAny) {
+      const empty = document.createElement('div');
+      empty.className = 'empty-sell-note';
+      empty.textContent = t('npc.giftEmpty');
+      this.elGiftList.appendChild(empty);
+    }
+  }
+
+  private renderRestorationModal(): void {
+    const s = this.economy.getState();
+    const stage = s.restoration.stage;
+    this.elRestoreStageBadge.textContent = t('restore.stageBadge', { cur: stage });
+    this.elRestoreContent.innerHTML = '';
+
+    if (stage >= 3) {
+      this.elRestoreContent.innerHTML = `
+        <div class="restore-stage-card" style="text-align:center; padding: 24px 16px;">
+          <div style="font-size: 40px; margin-bottom: 8px;">🏆</div>
+          <div class="restore-stage-title">${t('restore.allDoneTitle')}</div>
+          <div class="restore-stage-desc">${t('restore.allDoneSub')}</div>
+          <div class="restore-reward-pill" style="margin-top: 10px;">
+            ✓ ${t('restore.stage1.reward')}<br/>
+            ✓ ${t('restore.stage2.reward')}<br/>
+            ✓ ${t('restore.stage3.reward')}
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    const nextStage = (stage + 1) as 1 | 2 | 3;
+    const def = getRestorationStageDef(nextStage);
+    const totalNeeded = def.requirements.reduce((acc, r) => acc + r.amount, 0);
+    const totalDonated = def.requirements.reduce(
+      (acc, r) => acc + Math.min(r.amount, s.restoration.donations[r.id] ?? 0),
+      0
+    );
+    const pct = totalNeeded > 0 ? Math.floor((totalDonated / totalNeeded) * 100) : 0;
+
+    const headerCard = document.createElement('div');
+    headerCard.className = 'restore-stage-card';
+    headerCard.innerHTML = `
+      <div class="restore-stage-title">${t(def.titleKey)}</div>
+      <div class="restore-stage-desc">${t(def.descKey)}</div>
+      <div class="almanac-progress-track" style="margin-bottom: 10px;">
+        <div class="almanac-progress-fill" style="width: ${pct}%"></div>
+      </div>
+      <div class="restore-reward-pill">🎁 ${t(def.rewardKey)}</div>
+    `;
+    this.elRestoreContent.appendChild(headerCard);
+
+    const list = document.createElement('div');
+    list.className = 'restore-req-list';
+    for (const req of def.requirements) {
+      const donated = Math.min(req.amount, s.restoration.donations[req.id] ?? 0);
+      const done = donated >= req.amount;
+      let label = '';
+      let have = 0;
+      if (req.kind === 'gold') {
+        label = t('restore.goldItem');
+        have = s.gold;
+      } else if (req.kind === 'any_gold_star') {
+        label = t('restore.anyGoldStar');
+        have = this.economy.getTotalGoldStarCount();
+      } else if (req.itemKey) {
+        const meta = getItemMeta(req.itemKey);
+        label = `${meta.icon} ${meta.name}`;
+        have = this.economy.getItemCount(req.itemKey);
+      }
+
+      const row = document.createElement('div');
+      row.className = `restore-req-row ${done ? 'done' : ''}`;
+      row.innerHTML = `
+        <div>
+          <strong>${label}</strong>
+          <div class="shop-item-meta">${donated} / ${req.amount} (${t('shop.bagCount', { count: have })})</div>
+        </div>
+        ${
+          done
+            ? `<span class="done-tag">${t('restore.donatedTag')}</span>`
+            : `<button type="button" class="action-btn ${have > 0 ? 'primary-btn' : ''}" data-donate="${req.id}" ${
+                have <= 0 ? 'disabled' : ''
+              }>${t('restore.donateBtn')}</button>`
+        }
+      `;
+      row.querySelector('[data-donate]')?.addEventListener('click', () => {
+        this.callbacks.onDonateRestoration?.(req.id);
+      });
+      list.appendChild(row);
+    }
+    this.elRestoreContent.appendChild(list);
   }
 
   private renderBagModal(): void {
@@ -1543,11 +2047,40 @@ export class HUD {
     let hasDish = false;
 
     for (const dishId of DISH_ORDER) {
+      const cfg = DISHES[dishId];
+      const name = getDishName(dishId);
+
+      // Gold Star Dish Card (+30% Stamina Restore!)
+      const goldCount = this.economy.getGoldItemCount(dishId);
+      if (goldCount > 0) {
+        hasDish = true;
+        const goldRestore = EconomySystem.getGoldStaminaRestore(cfg.staminaRestore);
+        const goldPrice = EconomySystem.getGoldSellPrice(cfg.sellPrice);
+        const card = document.createElement('div');
+        card.className = 'shop-card gold-star-card';
+        card.innerHTML = `
+          <span class="gold-star-badge">${t('gold.badge')}</span>
+          <div class="shop-card-top">
+            <div class="shop-item-icon">${this.renderDishIconHtml(dishId)}</div>
+            <div class="shop-item-info">
+              <div class="shop-item-name">${t('gold.prefix')} ${name} × ${goldCount}</div>
+              <div class="shop-item-meta">${t('bag.dishMeta', { stamina: goldRestore, price: goldPrice })}</div>
+            </div>
+          </div>
+          <div class="shop-card-actions">
+            <span class="stock-tag">${t('bag.curStamina', { cur: s.stamina, max: s.maxStamina })}</span>
+            <button type="button" class="action-btn gold-btn" data-bag-eat-gold="${dishId}">${t('bag.eatBtn', { stamina: goldRestore })}</button>
+          </div>
+        `;
+        card.querySelector('[data-bag-eat-gold]')?.addEventListener('click', () => {
+          this.callbacks.onEatDish(dishId, true);
+        });
+        this.elBagDishes.appendChild(card);
+      }
+
       const count = s.dishes[dishId] ?? 0;
       if (count <= 0) continue;
       hasDish = true;
-      const cfg = DISHES[dishId];
-      const name = getDishName(dishId);
 
       const card = document.createElement('div');
       card.className = 'shop-card';
@@ -1565,7 +2098,7 @@ export class HUD {
         </div>
       `;
       card.querySelector('[data-bag-eat]')?.addEventListener('click', () => {
-        this.callbacks.onEatDish(dishId);
+        this.callbacks.onEatDish(dishId, false);
       });
       this.elBagDishes.appendChild(card);
     }
@@ -1589,20 +2122,133 @@ export class HUD {
     ];
     let hasItem = false;
     for (const k of keys) {
-      const count = this.economy.getItemCount(k);
-      if (count <= 0) continue;
-      hasItem = true;
+      const normalCnt = this.economy.getNormalItemCount(k);
+      const goldCnt = this.economy.getGoldItemCount(k);
       const meta = getItemMeta(k);
-      const chip = document.createElement('div');
-      chip.className = 'bag-item-chip';
-      chip.innerHTML = `<span>${meta.icon} ${meta.name}</span> <strong>×${count}</strong>`;
-      this.elBagItems.appendChild(chip);
+      if (goldCnt > 0) {
+        hasItem = true;
+        const chip = document.createElement('div');
+        chip.className = 'bag-item-chip gold-star-card';
+        chip.innerHTML = `<span>★ ${meta.icon} ${meta.name}</span> <strong>×${goldCnt}</strong>`;
+        this.elBagItems.appendChild(chip);
+      }
+      if (normalCnt > 0) {
+        hasItem = true;
+        const chip = document.createElement('div');
+        chip.className = 'bag-item-chip';
+        chip.innerHTML = `<span>${meta.icon} ${meta.name}</span> <strong>×${normalCnt}</strong>`;
+        this.elBagItems.appendChild(chip);
+      }
     }
     if (!hasItem) {
       const empty = document.createElement('div');
       empty.className = 'stock-tag';
       empty.textContent = t('bag.noItems');
       this.elBagItems.appendChild(empty);
+    }
+  }
+
+  private renderAlmanacModal(): void {
+    const s = this.economy.getState();
+    const stats = this.economy.getAlmanacStats();
+
+    this.elAlmanacProgressText.textContent = t('almanac.progress', {
+      unlocked: stats.unlocked,
+      total: stats.total,
+      pct: stats.percent,
+    });
+    this.elAlmanacProgressFill.style.width = `${stats.percent}%`;
+    this.elAlmanacGoldChance.textContent = t('almanac.goldChance', {
+      pct: Math.round(this.economy.getGoldChance(false) * 100),
+    });
+
+    // Milestones row
+    this.elAlmanacMilestones.innerHTML = '';
+    for (const ms of ALMANAC_MILESTONES) {
+      const claimed = s.almanac.claimedMilestones.includes(ms.percent);
+      const claimable = !claimed && stats.percent >= ms.percent;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `milestone-btn ${claimed ? 'claimed' : claimable ? 'claimable' : ''}`;
+      btn.disabled = !claimable;
+      const labelKey = `almanac.ms${ms.percent}` as TranslationKey;
+      const statusText = claimed
+        ? `✓ ${t('almanac.msClaimed')}`
+        : claimable
+          ? t('almanac.msClaim')
+          : t('almanac.msLocked');
+      btn.innerHTML = `<span>${t(labelKey)}</span><strong>${statusText}</strong>`;
+      if (claimable) {
+        btn.addEventListener('click', () => {
+          this.callbacks.onClaimAlmanacMilestone?.(ms.percent);
+        });
+      }
+      this.elAlmanacMilestones.appendChild(btn);
+    }
+
+    // 5 Category Tabs with per-category counts
+    this.elAlmanacTabs.innerHTML = '';
+    for (const cat of ALMANAC_CATEGORIES) {
+      const tab = document.createElement('button');
+      tab.type = 'button';
+      tab.className = `shop-tab ${this.activeAlmanacTab === cat ? 'active' : ''}`;
+      const catStats = stats.byCategory[cat];
+      tab.textContent = `${t(`almanac.tab.${cat}` as TranslationKey)} (${catStats.unlocked}/${catStats.total})`;
+      tab.addEventListener('click', () => {
+        this.activeAlmanacTab = cat;
+        this.audio.playSwitch();
+        this.renderAlmanacModal();
+      });
+      this.elAlmanacTabs.appendChild(tab);
+    }
+
+    // Cards grid for active category
+    this.elAlmanacGrid.innerHTML = '';
+    const entries = ALMANAC_ENTRIES.filter((e) => e.category === this.activeAlmanacTab);
+    for (const entry of entries) {
+      const rec = s.almanac.entries[entry.id];
+      const unlocked = Boolean(rec && rec.count > 0);
+      const hasGold = Boolean(rec?.hasGold);
+
+      let name = '';
+      let iconHtml = '';
+      let basePrice = 0;
+
+      if (entry.category === 'furniture') {
+        const fid = entry.id as FurnitureId;
+        const cfg = FURNITURE[fid];
+        name = getFurnitureName(fid);
+        iconHtml = `<img src="${cfg.iconUrl}" alt="${unlocked ? name : '?'}" />`;
+        basePrice = cfg.price;
+      } else if (entry.category === 'dishes') {
+        const did = entry.id as DishId;
+        name = getDishName(did);
+        iconHtml = this.renderDishIconHtml(did);
+        basePrice = DISHES[did].sellPrice;
+      } else {
+        const meta = getItemMeta(entry.id as ItemKey);
+        name = meta.name;
+        iconHtml = `<span>${meta.icon}</span>`;
+        basePrice = meta.sellPrice;
+      }
+
+      const card = document.createElement('div');
+      card.className = `almanac-card ${unlocked ? '' : 'locked'} ${hasGold ? 'gold-star-card' : ''}`;
+      const priceText =
+        basePrice > 0 ? t('almanac.basePrice', { price: basePrice }) : t('almanac.noPrice');
+      card.innerHTML = `
+        ${unlocked && hasGold ? `<span class="almanac-gold-medal" title="${t('almanac.goldObtained')}">★</span>` : ''}
+        <div class="almanac-card-icon">${iconHtml}</div>
+        <div class="almanac-card-name">${unlocked ? name : t('almanac.lockedName')}</div>
+        <div class="almanac-card-meta">
+          ${
+            unlocked
+              ? `${t('almanac.count', { count: rec!.count })}<br/>${priceText}`
+              : t(entry.clueKey)
+          }
+        </div>
+      `;
+      this.elAlmanacGrid.appendChild(card);
     }
   }
 }

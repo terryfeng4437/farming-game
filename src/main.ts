@@ -3,19 +3,23 @@ import * as THREE from 'three';
 import { CROP_ORDER, CROPS, getCropStageInfo, type CropId } from './config/crops';
 import { DISH_ORDER, DISHES, type DishId } from './config/cooking';
 import { FURNITURE, type FurnitureId } from './config/furniture';
+import { NPCS, type NpcId } from './config/npcs';
 import {
   getCropName,
   getDishName,
   getFurnitureName,
+  getItemMeta,
   getRecipeName,
   PRODUCE,
   WILD_ITEMS,
+  type ItemKey,
 } from './config/items';
 import {
   MALT_DRINK_SELL_PRICE,
   RECIPE_MAP,
   STAMINA_COSTS,
   type RecipeId,
+  type SprinklerKind,
 } from './config/recipes';
 import { AssetManager } from './core/AssetManager';
 import { AudioManager } from './core/AudioManager';
@@ -35,7 +39,12 @@ import {
   type RegionId,
 } from './world/OpenWorldRegions';
 import { InteriorWorld } from './world/InteriorWorld';
-import { FarmGrid, type FarmPlot, type SerializedPlot } from './world/FarmGrid';
+import {
+  FarmGrid,
+  type FarmPlot,
+  type SerializedPlot,
+  type SerializedSprinkler,
+} from './world/FarmGrid';
 import { AnimalSystem, type AnimalAgent } from './world/AnimalSystem';
 import {
   ForagingSystem,
@@ -53,6 +62,7 @@ interface SavePayload {
   version: number;
   economy: Partial<EconomyState>;
   plots: SerializedPlot[];
+  sprinklers?: SerializedSprinkler[];
   foraging?: SerializedForagingNode[];
   weather?: WeatherType;
   tomorrowWeather?: WeatherType;
@@ -186,6 +196,9 @@ class CozyFarmGame {
 
     this.hud = new HUD(this.economy, this.audio, this.settings, {
       onSelectSlot: (slot) => {
+        if (slot !== 'sprinkler_basic' && slot !== 'sprinkler_quality') {
+          this.farmGrid.setSprinklerPreview(null, null);
+        }
         this.syncHeldTool(slot);
         this.saveGame();
       },
@@ -204,11 +217,23 @@ class CozyFarmGame {
       onCookDish: (dishId) => {
         this.handleCookDish(dishId);
       },
-      onEatDish: (dishId) => {
-        this.handleEatDish(dishId);
+      onEatDish: (dishId, isGold) => {
+        this.handleEatDish(dishId, isGold);
       },
       onSubmitOrder: (orderId) => {
         this.handleSubmitOrder(orderId);
+      },
+      onClaimAlmanacMilestone: (pct) => {
+        this.handleClaimAlmanacMilestone(pct);
+      },
+      onDonateRestoration: (reqId) => {
+        this.handleDonateRestoration(reqId);
+      },
+      onGiveGift: (npcId, itemKey, isGold) => {
+        this.handleGiveGift(npcId, itemKey, isGold);
+      },
+      onClaimLetter: (letterId) => {
+        this.handleClaimLetter(letterId);
       },
       onFastForwardTime: () => {
         this.handleFastForwardTime();
@@ -233,6 +258,21 @@ class CozyFarmGame {
     this.economy.subscribe(() => {
       this.syncWorldWithEconomy();
       this.saveGame();
+    });
+
+    this.economy.onAlmanacUnlock((id) => {
+      let name = id;
+      let icon = '📖';
+      if (id in FURNITURE) {
+        name = getFurnitureName(id as FurnitureId);
+        icon = '🪑';
+      } else {
+        const meta = getItemMeta(id as ItemKey);
+        name = meta.name;
+        icon = meta.icon;
+      }
+      this.audio.playAlmanacUnlock();
+      this.hud.showToast(t('almanac.unlockToast', { icon, name }), 3000);
     });
 
     this.settings.subscribe(() => this.applySettings());
@@ -349,7 +389,11 @@ class CozyFarmGame {
   private syncWorldWithEconomy(): void {
     const s = this.economy.getState();
     this.farmWorld.syncBarrelFacility(s.facilities.barrel, s.barrelState);
-    this.farmWorld.syncMailboxAlert(this.economy.getPendingOrderCount());
+    this.farmWorld.syncMailboxAlert(
+      this.economy.getPendingOrderCount(),
+      this.economy.getUnreadLetterCount()
+    );
+    this.openWorld.syncRestorationStage(s.restoration.stage);
     this.animals.syncCollected(s.collectedAnimals);
     if (s.facilities.farmExpanded && !this.farmGrid.isExpanded()) {
       this.farmGrid.setExpanded(true, false);
@@ -396,6 +440,11 @@ class CozyFarmGame {
       if (barrelGroup) this.feedback.playPopIn(barrelGroup, 0.3);
       this.feedback.spawnParticles(this.farmWorld.barrelPosition, 'gold', 12);
       this.hud.showToast(t('toast.craftBarrel'), 3400);
+    } else if (cfg.sprinklerKind) {
+      const sName = t(
+        cfg.sprinklerKind === 'quality' ? 'sprinkler.qualityName' : 'sprinkler.basicName'
+      );
+      this.hud.showToast(t('sprinkler.toastCrafted', { name: sName }), 3200);
     } else {
       if (cfg.toolKey) {
         this.hud.setActiveSlot(cfg.toolKey, true);
@@ -407,8 +456,24 @@ class CozyFarmGame {
     this.saveGame();
   }
 
+  private handleClaimAlmanacMilestone(pct: 25 | 50 | 75 | 100): void {
+    const res = this.economy.claimAlmanacMilestone(pct);
+    if (!res.ok) return;
+    this.audio.playGoldCrit();
+    this.feedback.spawnParticles(this.player.position, 'gold', 16);
+    if (pct === 50) {
+      this.hud.showToast(t('almanac.msToast50'), 4200);
+    } else if (pct === 100) {
+      this.hud.showToast(t('almanac.msToast100'), 4800);
+    } else {
+      this.hud.showToast(t('almanac.msToast', { pct, gold: res.gold }), 3600);
+    }
+    this.saveGame();
+  }
+
   private handleCookDish(dishId: DishId): void {
-    const ok = this.economy.cookDish(dishId);
+    const isGold = this.economy.rollGoldQuality(false);
+    const ok = this.economy.cookDish(dishId, isGold);
     if (!ok) {
       this.audio.playError();
       this.hud.showToast(t('toast.cookMissing'));
@@ -418,27 +483,40 @@ class CozyFarmGame {
     const name = getDishName(dishId);
     this.audio.playCook();
     const origin = this.isIndoors ? this.player.position : this.farmWorld.campfirePosition;
-    this.feedback.spawnParticles(origin, 'gold', 10);
-    this.feedback.spawnWorldText(
-      origin.clone().add(new THREE.Vector3(0, 1.9, 0)),
-      this.camera,
-      `+1 ${cfg.icon} ${name}`,
-      'gold'
-    );
-    this.hud.showToast(t('toast.cookOk', { name }));
+    if (isGold) {
+      this.audio.playGoldCrit();
+      this.feedback.spawnParticles(origin, 'gold', 16);
+      this.feedback.spawnWorldText(
+        origin.clone().add(new THREE.Vector3(0, 1.95, 0)),
+        this.camera,
+        t('gold.float', { icon: cfg.icon, name }),
+        'gold'
+      );
+      this.hud.showToast(t('gold.toastCook', { name }), 3400);
+    } else {
+      this.feedback.spawnParticles(origin, 'gold', 10);
+      this.feedback.spawnWorldText(
+        origin.clone().add(new THREE.Vector3(0, 1.9, 0)),
+        this.camera,
+        `+1 ${cfg.icon} ${name}`,
+        'gold'
+      );
+      this.hud.showToast(t('toast.cookOk', { name }));
+    }
     this.saveGame();
   }
 
-  private handleEatDish(dishId: DishId): void {
-    const res = this.economy.eatDish(dishId);
+  private handleEatDish(dishId: DishId, isGold = false): void {
+    const res = this.economy.eatDish(dishId, isGold);
     if (!res.ok) {
       this.audio.playError();
       this.hud.showToast(t('toast.staminaFull'));
       return;
     }
-    const name = getDishName(dishId);
+    const baseName = getDishName(dishId);
+    const name = isGold ? `${t('gold.prefix')} ${baseName}` : baseName;
     this.audio.playEat();
-    this.feedback.spawnParticles(this.player.position, 'gold', 8);
+    this.feedback.spawnParticles(this.player.position, 'gold', isGold ? 14 : 8);
     this.feedback.spawnWorldText(
       this.player.position.clone().add(new THREE.Vector3(0, 2.0, 0)),
       this.camera,
@@ -555,6 +633,9 @@ class CozyFarmGame {
     this.cameraPitch = 0.74;
     this.cameraDistance = 18.0;
     this.hud.setIndoorState(false, false);
+    if (this.dayNight.getHour() < 9.5) {
+      this.farmGrid.triggerSprinklerSpray(2.2);
+    }
 
     await this.wait(170);
     this.hud.setDayTransition(false);
@@ -650,40 +731,131 @@ class CozyFarmGame {
     const catchId = rare ? 'bigFish' : 'fish';
     const meta = WILD_ITEMS[catchId];
     const name = t(`item.${catchId}` as TranslationKey);
-    this.economy.addWildItem(catchId, 1);
+    const isGold = this.economy.rollGoldQuality(false);
+    const sellPrice = isGold ? EconomySystem.getGoldSellPrice(meta.sellPrice) : meta.sellPrice;
+    this.economy.addWildItem(catchId, 1, isGold);
     this.audio.playWater();
-    this.audio.playSuccess();
+    if (isGold) this.audio.playGoldCrit();
+    else this.audio.playSuccess();
     this.feedback.spawnParticles(splashPos, 'water', 12);
-    this.feedback.spawnParticles(splashPos, 'gold', rare ? 14 : 8);
+    this.feedback.spawnParticles(splashPos, 'gold', isGold ? 18 : rare ? 14 : 8);
     this.feedback.spawnWorldText(
       splashPos.clone().add(new THREE.Vector3(0, 1.4, 0)),
       this.camera,
-      `+1 ${meta.icon} ${name}`,
+      isGold ? t('gold.float', { icon: meta.icon, name }) : `+1 ${meta.icon} ${name}`,
       'gold'
     );
+    const displayName = isGold ? `${t('gold.prefix')} ${name}` : name;
     this.hud.showToast(
       t(rare ? 'toast.fishRare' : 'toast.fishCatch', {
         icon: meta.icon,
-        name,
-        price: meta.sellPrice,
+        name: displayName,
+        price: sellPrice,
       }),
       3000
     );
     this.saveGame();
   }
 
-  private openMayorChat(): void {
-    const s = this.economy.getState();
-    const cozy = this.economy.getCozyScore();
-    const keys: TranslationKey[] = [
-      'npc.mayorLine1',
-      'npc.mayorLine2',
-      'npc.mayorLine3',
-      'npc.mayorLine4',
-      'npc.mayorLine5',
-    ];
-    const picked = keys[Math.floor(Math.random() * keys.length)];
-    this.hud.openNpcChat(t('npc.mayorName'), '👴', t(picked, { day: s.day, cozy }));
+  private handleDonateRestoration(reqId: string): void {
+    const res = this.economy.donateToRestoration(reqId);
+    if (!res.ok) {
+      this.audio.playError();
+      this.hud.showToast(t('restore.donateNone'));
+      return;
+    }
+    this.audio.playSuccess();
+    this.feedback.spawnParticles(new THREE.Vector3(42, 1.2, 0), 'gold', 12);
+
+    if (res.stageCompleted > 0) {
+      this.openWorld.syncRestorationStage(res.stageCompleted);
+      this.audio.playGoldCrit();
+      this.feedback.spawnParticles(new THREE.Vector3(42, 1.6, 0), 'gold', 22);
+      if (res.stageCompleted === 3) {
+        this.hud.openCelebrationModal();
+      } else {
+        this.hud.showToast(t('restore.stageUpToast', { stage: res.stageCompleted }), 4200);
+      }
+    } else {
+      this.hud.showToast(t('restore.donateOk', { qty: res.donated }), 2400);
+    }
+    this.saveGame();
+  }
+
+  private openTownNpc(npcId: NpcId): void {
+    const chatRes = this.economy.recordDailyChat(npcId);
+    const npcName = t(NPCS[npcId].nameKey);
+    if (chatRes.gained > 0) {
+      const npcPos = this.openWorld.getNpcPosition(npcId).add(new THREE.Vector3(0, 2.2, 0));
+      this.feedback.spawnAnimalEmote(npcPos, '💬');
+      if (chatRes.crossedMilestone) {
+        this.hud.showToast(
+          t('npc.heartUpToast', { name: npcName, hearts: chatRes.crossedMilestone }),
+          3800
+        );
+      } else {
+        this.hud.showToast(t('npc.chatGain', { name: npcName, pts: chatRes.gained }), 2200);
+      }
+      this.saveGame();
+    }
+    this.hud.openNpcDialog(npcId);
+  }
+
+  private handleGiveGift(npcId: NpcId, itemKey: ItemKey, isGold: boolean): void {
+    const res = this.economy.giveGiftToNpc(npcId, itemKey, isGold);
+    if (!res.ok) {
+      this.audio.playError();
+      return;
+    }
+    const cfg = NPCS[npcId];
+    const npcName = t(cfg.nameKey);
+    const npcPos = this.openWorld.getNpcPosition(npcId);
+
+    this.openWorld.playNpcCelebrate(npcId);
+    if (res.isLoved) {
+      this.audio.playGoldCrit();
+      this.feedback.spawnParticles(npcPos, 'gold', 14);
+      for (let i = 0; i < 4; i++) {
+        this.feedback.spawnAnimalEmote(
+          npcPos.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.9, 1.9 + i * 0.25, (Math.random() - 0.5) * 0.9)),
+          i % 2 === 0 ? '💖' : '❤️'
+        );
+      }
+      this.hud.openNpcDialog(npcId, t(cfg.lovedReplyKey));
+      this.hud.showToast(
+        t('npc.giftToastLoved', { name: npcName, pts: res.pointsAdded, hearts: res.newHearts }),
+        3400
+      );
+    } else {
+      this.audio.playSuccess();
+      this.feedback.spawnAnimalEmote(npcPos.clone().add(new THREE.Vector3(0, 2.1, 0)), '❤️');
+      this.hud.openNpcDialog(npcId, t(cfg.normalReplyKey));
+      this.hud.showToast(
+        t('npc.giftToastNormal', { name: npcName, pts: res.pointsAdded, hearts: res.newHearts }),
+        3000
+      );
+    }
+
+    if (res.crossedMilestone) {
+      window.setTimeout(() => {
+        this.hud.showToast(
+          t('npc.heartUpToast', { name: npcName, hearts: res.crossedMilestone! }),
+          4000
+        );
+      }, 1500);
+    }
+    this.saveGame();
+  }
+
+  private handleClaimLetter(letterId: string): void {
+    const res = this.economy.claimLetter(letterId);
+    if (!res.ok || !res.npcId || !res.milestone) return;
+    this.audio.playOrderComplete();
+    this.feedback.spawnParticles(this.farmWorld.mailboxPosition, 'gold', 12);
+    const npcName = t(NPCS[res.npcId].nameKey);
+    const rewardKey = `letters.${res.npcId}${res.milestone}.reward` as TranslationKey;
+    this.hud.showToast(t('letters.claimedToast', { name: npcName, reward: t(rewardKey) }), 3600);
+    this.saveGame();
   }
 
   private interactWithOpenWorld(kind: OpenWorldInteractKind, pickupId?: string): void {
@@ -691,16 +863,20 @@ class CozyFarmGame {
       this.hud.openTravelModal();
       return;
     }
+    if (kind === 'restoration_board') {
+      this.hud.openRestorationModal();
+      return;
+    }
     if (kind === 'town_seed_npc') {
-      this.hud.openShop('buy');
+      this.openTownNpc('seed');
       return;
     }
     if (kind === 'town_carpenter_npc') {
-      this.hud.openShop('furniture');
+      this.openTownNpc('carpenter');
       return;
     }
     if (kind === 'town_mayor_npc') {
-      this.openMayorChat();
+      this.openTownNpc('mayor');
       return;
     }
     if (kind === 'fishing_spot') {
@@ -712,14 +888,16 @@ class CozyFarmGame {
       if (!node) return;
       const meta = WILD_ITEMS[node.itemId];
       const name = t(`item.${node.itemId}` as TranslationKey);
+      const isGold = this.economy.rollGoldQuality(false);
       this.player.triggerToolAnimation('swing');
-      this.economy.addWildItem(node.itemId, 1);
-      this.audio.playHarvest();
-      this.feedback.spawnParticles(node.position, 'gold', 8);
+      this.economy.addWildItem(node.itemId, 1, isGold);
+      if (isGold) this.audio.playGoldCrit();
+      else this.audio.playHarvest();
+      this.feedback.spawnParticles(node.position, 'gold', isGold ? 15 : 8);
       this.feedback.spawnWorldText(
         node.position.clone().add(new THREE.Vector3(0, 1.3, 0)),
         this.camera,
-        `+1 ${meta.icon} ${name}`,
+        isGold ? t('gold.float', { icon: meta.icon, name }) : `+1 ${meta.icon} ${name}`,
         'gold'
       );
       this.saveGame();
@@ -792,9 +970,13 @@ class CozyFarmGame {
       if (e.button === 2) {
         this.isRightDragging = false;
         const moved = Math.hypot(e.clientX - this.rightDownX, e.clientY - this.rightDownY);
-        if (moved < 6 && this.isIndoors && this.interiorWorld.isDecorateMode()) {
+        if (moved < 6) {
           this.updatePointerNDC(e.clientX, e.clientY);
-          this.handleIndoorDecorateRightClick();
+          if (this.isIndoors && this.interiorWorld.isDecorateMode()) {
+            this.handleIndoorDecorateRightClick();
+          } else if (!this.isIndoors && !this.hud.isModalOpen() && !this.isSleeping) {
+            this.handleOutdoorSprinklerRightClick();
+          }
         }
       }
     });
@@ -959,15 +1141,29 @@ class CozyFarmGame {
       this.hoveredPlot = plot;
       this.canvas.style.cursor = 'pointer';
 
-      if (plot && this.hud.getActiveSlot() === 'hoe' && this.economy.getToolLevel('hoe') >= 2) {
-        const yaw = Math.atan2(
-          plot.center.x - this.player.position.x,
-          plot.center.z - this.player.position.z
-        );
-        const strip = this.farmGrid.getForwardStrip1x3(plot, yaw);
-        this.farmGrid.setHoveredPlots(strip);
+      const activeSlot = this.hud.getActiveSlot();
+      const sprinklerKind: SprinklerKind | null =
+        activeSlot === 'sprinkler_basic'
+          ? 'basic'
+          : activeSlot === 'sprinkler_quality'
+            ? 'quality'
+            : null;
+
+      if (plot && sprinklerKind) {
+        this.farmGrid.setHoveredPlot(null);
+        this.farmGrid.setSprinklerPreview(plot, sprinklerKind);
       } else {
-        this.farmGrid.setHoveredPlot(plot);
+        this.farmGrid.setSprinklerPreview(null, null);
+        if (plot && activeSlot === 'hoe' && this.economy.getToolLevel('hoe') >= 2) {
+          const yaw = Math.atan2(
+            plot.center.x - this.player.position.x,
+            plot.center.z - this.player.position.z
+          );
+          const strip = this.farmGrid.getForwardStrip1x3(plot, yaw);
+          this.farmGrid.setHoveredPlots(strip);
+        } else {
+          this.farmGrid.setHoveredPlot(plot);
+        }
       }
 
       this.updateContextHintForPlot(plot);
@@ -976,6 +1172,7 @@ class CozyFarmGame {
 
     this.hoveredPlot = null;
     this.farmGrid.setHoveredPlot(null);
+    this.farmGrid.setSprinklerPreview(null, null);
     this.canvas.style.cursor = 'default';
     this.updateProximityHint();
   }
@@ -1011,6 +1208,21 @@ class CozyFarmGame {
   private updateContextHintForPlot(plot: FarmPlot | null): void {
     if (!plot) {
       this.updateProximityHint();
+      return;
+    }
+    const activeSlot = this.hud.getActiveSlot();
+    if (activeSlot === 'sprinkler_basic' || activeSlot === 'sprinkler_quality') {
+      const sName = t(
+        activeSlot === 'sprinkler_quality' ? 'sprinkler.qualityName' : 'sprinkler.basicName'
+      );
+      this.hud.setContextHint(t('hint.sprinklerPlace', { name: sName }));
+      return;
+    }
+    if (plot.sprinklerKind) {
+      const sName = t(
+        plot.sprinklerKind === 'quality' ? 'sprinkler.qualityName' : 'sprinkler.basicName'
+      );
+      this.hud.setContextHint(t('hint.sprinklerPickup', { name: sName }));
       return;
     }
     if (plot.state === 'EMPTY') {
@@ -1533,9 +1745,16 @@ class CozyFarmGame {
       return;
     }
 
-    this.economy.collectAnimalProduce(agent.id, agent.produce);
-    this.feedback.spawnParticles(agent.group.position, 'gold', 7);
-    this.feedback.spawnWorldText(textPos, this.camera, `+1 ${meta.icon} ${prodName}`, 'gold');
+    const isGold = this.economy.rollGoldQuality(false);
+    this.economy.collectAnimalProduce(agent.id, agent.produce, isGold);
+    if (isGold) this.audio.playGoldCrit();
+    this.feedback.spawnParticles(agent.group.position, 'gold', isGold ? 14 : 7);
+    this.feedback.spawnWorldText(
+      textPos,
+      this.camera,
+      isGold ? t('gold.float', { icon: meta.icon, name: prodName }) : `+1 ${meta.icon} ${prodName}`,
+      'gold'
+    );
     this.saveGame();
   }
 
@@ -1630,19 +1849,95 @@ class CozyFarmGame {
     );
   }
 
+  private handleOutdoorSprinklerRightClick(): void {
+    this.raycaster.setFromCamera(this.pointerNDC, this.camera);
+    const hits = this.raycaster.intersectObjects(this.farmGrid.hitMeshes, false);
+    if (hits.length === 0) return;
+    const idx = hits[0].object.userData.plotIndex as number;
+    const plot = this.farmGrid.getPlotByIndex(idx);
+    if (!plot || !plot.sprinklerKind) return;
+    this.pickupSprinklerFromPlot(plot);
+  }
+
+  private pickupSprinklerFromPlot(plot: FarmPlot): void {
+    const removed = this.farmGrid.removeSprinkler(plot);
+    if (!removed) return;
+    this.economy.addSprinkler(removed, 1);
+    this.audio.playSwitch();
+    const sName = t(removed === 'quality' ? 'sprinkler.qualityName' : 'sprinkler.basicName');
+    this.hud.showToast(t('sprinkler.toastPickedUp', { name: sName }));
+    this.saveGame();
+  }
+
   private async interactWithPlot(plot: FarmPlot): Promise<void> {
     const slot = this.hud.getActiveSlot();
     const floatOrigin = plot.center.clone().add(new THREE.Vector3(0, 1.35, 0));
+
+    // Sprinkler placement mode
+    if (slot === 'sprinkler_basic' || slot === 'sprinkler_quality') {
+      const kind: SprinklerKind = slot === 'sprinkler_quality' ? 'quality' : 'basic';
+      const sName = t(kind === 'quality' ? 'sprinkler.qualityName' : 'sprinkler.basicName');
+      if (this.economy.getSprinklerCount(kind) <= 0) {
+        this.audio.playError();
+        this.hud.showToast(t('sprinkler.toastNone', { name: sName }));
+        return;
+      }
+      if (!this.farmGrid.canPlaceSprinkler(plot)) {
+        this.audio.playError();
+        this.hud.showToast(t('sprinkler.toastBlocked'));
+        return;
+      }
+      if (!this.economy.consumeSprinkler(kind)) return;
+      this.farmGrid.placeSprinkler(plot, kind, true);
+      this.player.triggerToolAnimation('swing');
+      this.audio.playCraft();
+      this.feedback.spawnParticles(plot.center, 'gold', 8);
+      this.hud.showToast(t('sprinkler.toastPlaced', { name: sName }), 2800);
+      this.farmGrid.setSprinklerPreview(plot, kind);
+      this.saveGame();
+      return;
+    }
+
+    // Picking up an existing sprinkler using Hoe or Pickaxe
+    if (plot.sprinklerKind) {
+      if (slot === 'pickaxe' || slot === 'hoe') {
+        this.player.triggerToolAnimation('swing');
+        this.pickupSprinklerFromPlot(plot);
+      } else {
+        this.audio.playError();
+        this.hud.showToast(t('sprinkler.toastBlocked'));
+      }
+      return;
+    }
 
     if (this.farmGrid.isPlotMature(plot)) {
       if (slot === 'harvest' || (slot !== 'bucket' && slot !== 'axe' && slot !== 'pickaxe')) {
         const cropId = this.farmGrid.harvestPlot(plot);
         if (cropId) {
           this.player.triggerToolAnimation('swing');
-          this.economy.addHarvest(cropId, 1);
-          this.audio.playHarvest();
+          const usedUpgraded = this.economy.getToolLevel('hoe') >= 2;
+          const isGold = this.economy.rollGoldQuality(usedUpgraded);
+          this.economy.addHarvest(cropId, 1, isGold);
           const cfg = CROPS[cropId];
-          this.feedback.spawnWorldText(floatOrigin, this.camera, `+1 ${cfg.icon} ${getCropName(cropId)}`, 'gold');
+          const cropName = getCropName(cropId);
+          if (isGold) {
+            this.audio.playGoldCrit();
+            this.feedback.spawnParticles(plot.center, 'gold', 16);
+            this.feedback.spawnWorldText(
+              floatOrigin,
+              this.camera,
+              t('gold.float', { icon: cfg.icon, name: cropName }),
+              'gold'
+            );
+          } else {
+            this.audio.playHarvest();
+            this.feedback.spawnWorldText(
+              floatOrigin,
+              this.camera,
+              `+1 ${cfg.icon} ${cropName}`,
+              'gold'
+            );
+          }
           this.saveGame();
           this.updateContextHintForPlot(plot);
           return;
@@ -1790,7 +2085,7 @@ class CozyFarmGame {
 
     await this.wait(420);
 
-    this.economy.advanceDay();
+    const dayRes = this.economy.advanceDay();
     this.dayNight.resetToMorning();
     if (this.isIndoors) {
       this.scene.background = new THREE.Color(0x2a221c);
@@ -1798,6 +2093,7 @@ class CozyFarmGame {
     }
     await this.farmGrid.advanceNight();
     const todayWeather = this.weather.advanceDay();
+    const sprRes = this.farmGrid.runSprinklersMorning();
     if (todayWeather === 'rainy') {
       this.farmGrid.waterAllActivePlots();
     }
@@ -1812,8 +2108,15 @@ class CozyFarmGame {
 
     this.hud.setDayTransition(false);
     this.isSleeping = false;
-    if (todayWeather === 'rainy') {
+    if (dayRes.newLettersCount > 0) {
+      this.hud.showToast(t('letters.newMorningToast', { count: dayRes.newLettersCount }), 4600);
+    } else if (todayWeather === 'rainy') {
       this.hud.showToast(t('weather.rainAutoWater'), 4200);
+    } else if (sprRes.sprinklerCount > 0 && sprRes.wateredPlots > 0) {
+      this.hud.showToast(
+        t('sprinkler.toastMorning', { count: sprRes.sprinklerCount, plots: sprRes.wateredPlots }),
+        3800
+      );
     } else {
       this.hud.showToast(t('toast.morningSummary', { day: nextDay }), 3600);
     }
@@ -1827,9 +2130,10 @@ class CozyFarmGame {
     try {
       const wState = this.weather.serialize();
       const payload: SavePayload = {
-        version: 5,
+        version: 6,
         economy: this.economy.serialize(),
         plots: this.farmGrid.serialize(),
+        sprinklers: this.farmGrid.serializeSprinklers(),
         foraging: this.foraging.serialize(),
         weather: wState.current,
         tomorrowWeather: wState.tomorrow,
@@ -1859,6 +2163,7 @@ class CozyFarmGame {
       if (Array.isArray(data.plots)) {
         await this.farmGrid.deserialize(data.plots);
       }
+      this.farmGrid.deserializeSprinklers(data.sprinklers);
       this.foraging.deserialize(data.foraging);
       this.weather.deserialize({
         current: data.weather,
@@ -1866,7 +2171,11 @@ class CozyFarmGame {
       });
       this.hud.updateWeatherDisplay(this.weather.getWeather(), this.weather.getTomorrowWeather());
       this.farmWorld.syncBarrelFacility(s.facilities.barrel, s.barrelState);
-      this.farmWorld.syncMailboxAlert(this.economy.getPendingOrderCount());
+      this.farmWorld.syncMailboxAlert(
+        this.economy.getPendingOrderCount(),
+        this.economy.getUnreadLetterCount()
+      );
+      this.openWorld.syncRestorationStage(s.restoration.stage);
       this.animals.syncCollected(s.collectedAnimals);
       this.hud.refresh();
     } catch (err) {
@@ -1883,6 +2192,7 @@ class CozyFarmGame {
     this.hud.updateWeatherDisplay(this.weather.getWeather(), this.weather.getTomorrowWeather());
     this.farmGrid.setExpanded(false, false);
     await this.farmGrid.deserialize([]);
+    this.farmGrid.deserializeSprinklers([]);
     this.foraging.deserialize([]);
     await this.interiorWorld.syncPlacedFurniture(this.economy.getState().placedFurniture);
     if (this.isIndoors) {

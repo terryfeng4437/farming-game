@@ -27,6 +27,8 @@
 
       <!-- Floating world notifications -->
       <div id="floating-texts" class="floating-texts"></div>
+      <!-- Fullscreen Fireworks / Confetti layer for Stage 3 Celebration -->
+      <div id="confetti-layer" class="confetti-layer"></div>
 
       <!-- Top HUD -->
       <header class="top-hud">
@@ -71,6 +73,9 @@
             <span class="pill-label" data-i18n="hud.cozy">温馨度</span>
             <strong id="hud-cozy">40</strong>
           </div>
+          <div class="wood-pill stat-pill legendary-pill hidden" id="hud-legendary-pill">
+            <strong data-i18n="hud.legendaryBadge">👑 传奇农场主</strong>
+          </div>
         </div>
 
         <div class="hud-right">
@@ -92,6 +97,9 @@
           </button>
           <button id="btn-mute" class="wood-btn icon-btn" type="button" data-i18n-title="hud.btnMuteTitle">
             🔊
+          </button>
+          <button id="btn-almanac" class="wood-btn almanac-btn" type="button" data-i18n-title="hud.btnAlmanacTitle">
+            <span>📖</span> <span data-i18n="hud.btnAlmanac">图鉴</span>
           </button>
           <button id="btn-settings" class="wood-btn icon-btn" type="button" data-i18n-title="hud.btnSettingsTitle">
             ⚙️
@@ -242,7 +250,7 @@
         </div>
       </div>
 
-      <!-- Daily Orders Mailbox Modal -->
+      <!-- Daily Orders & Letters Mailbox Modal -->
       <div id="orders-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
         <div class="shop-dialog">
           <div class="shop-header orders-header">
@@ -258,9 +266,19 @@
               <button id="btn-orders-close" class="close-btn" type="button" aria-label="Close">✕</button>
             </div>
           </div>
-          <div class="shop-panel">
+          <div class="shop-tabs">
+            <button id="tab-mailbox-orders" class="shop-tab active" type="button" data-i18n="orders.tabOrders">📮 每日订单</button>
+            <button id="tab-mailbox-letters" class="shop-tab" type="button">
+              <span data-i18n="orders.tabLetters">✉️ 村民来信</span>
+              <span id="tab-letters-badge" class="inline-tab-badge hidden">0</span>
+            </button>
+          </div>
+          <div id="mailbox-orders-panel" class="shop-panel">
             <div id="orders-weather-banner" class="weather-forecast-banner"></div>
             <div id="orders-list" class="orders-list"></div>
+          </div>
+          <div id="mailbox-letters-panel" class="shop-panel hidden">
+            <div id="letters-list" class="orders-list"></div>
           </div>
         </div>
       </div>
@@ -336,7 +354,7 @@
         </div>
       </div>
 
-      <!-- NPC Chat Dialog Modal -->
+      <!-- NPC Chat & Friendship Dialog Modal -->
       <div id="npc-chat-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
         <div class="shop-dialog npc-dialog">
           <div class="shop-header">
@@ -344,16 +362,122 @@
               <span class="shop-badge" id="npc-chat-icon">👴</span>
               <div>
                 <h2 id="npc-chat-name"></h2>
-                <p class="shop-sub" data-i18n="npc.townSub">乡村小镇广场</p>
+                <p class="shop-sub" id="npc-chat-role"></p>
               </div>
             </div>
             <button id="btn-npc-close" class="close-btn" type="button" aria-label="Close">✕</button>
           </div>
+          <div class="npc-friendship-bar">
+            <div class="npc-hearts-row">
+              <span id="npc-hearts-icons" class="npc-hearts-icons">🤍🤍🤍🤍🤍</span>
+              <span id="npc-hearts-text" class="npc-hearts-text"></span>
+            </div>
+            <div class="npc-perk-line" id="npc-perk-line"></div>
+            <div class="npc-loved-line" id="npc-loved-line"></div>
+          </div>
           <div class="npc-chat-body">
             <p id="npc-chat-text" class="npc-chat-text"></p>
-            <div style="text-align: right; margin-top: 14px">
-              <button id="btn-npc-ok" class="action-btn primary-btn" type="button" data-i18n="npc.thanks">谢谢村长！</button>
+            <div class="npc-chat-actions">
+              <button id="btn-npc-gift" class="action-btn gold-btn" type="button" data-i18n="npc.btnGift">🎁 赠送礼物</button>
+              <button id="btn-npc-shop" class="action-btn primary-btn hidden" type="button" data-i18n="npc.btnOpenShop">🏪 打开摊位</button>
+              <button id="btn-npc-ok" class="action-btn" type="button" data-i18n="npc.thanks">谢谢！</button>
             </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Gift Picker Modal -->
+      <div id="gift-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+        <div class="shop-dialog">
+          <div class="shop-header cook-header">
+            <div class="shop-title-wrap">
+              <span class="shop-badge">🎁</span>
+              <div>
+                <h2 id="gift-modal-title">🎁 选择礼物</h2>
+                <p class="shop-sub" data-i18n="npc.giftSub">每人每天限送 1 次</p>
+              </div>
+            </div>
+            <button id="btn-gift-close" class="close-btn" type="button" aria-label="Close">✕</button>
+          </div>
+          <div class="shop-panel">
+            <div id="gift-list" class="shop-grid"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Town Plaza Restoration Modal -->
+      <div id="restoration-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+        <div class="shop-dialog restoration-dialog">
+          <div class="shop-header restoration-header">
+            <div class="shop-title-wrap">
+              <span class="shop-badge">🏗️</span>
+              <div>
+                <h2 data-i18n="restore.title">小镇复兴计划</h2>
+                <p class="shop-sub" data-i18n="restore.sub">齐心协力修复乡村小镇广场</p>
+              </div>
+            </div>
+            <div class="shop-header-right">
+              <div class="shop-gold-display" id="restore-stage-badge">阶段 0 / 3</div>
+              <button id="btn-restore-close" class="close-btn" type="button" aria-label="Close">✕</button>
+            </div>
+          </div>
+          <div class="shop-panel">
+            <div id="restore-content"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Stage 3 Honorary Citizen Celebration Modal -->
+      <div id="celebration-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+        <div class="shop-dialog celebration-dialog">
+          <div class="shop-header celebration-header">
+            <div class="shop-title-wrap">
+              <span class="shop-badge">🏆</span>
+              <div>
+                <h2 data-i18n="celebrate.title">🏆 小镇荣誉镇民</h2>
+              </div>
+            </div>
+          </div>
+          <div class="npc-chat-body">
+            <p class="npc-chat-text" style="white-space: pre-line" data-i18n="celebrate.body"></p>
+            <div style="text-align: center; margin-top: 18px">
+              <button id="btn-celebrate-ok" class="action-btn gold-btn" style="padding: 10px 26px; font-size: 15px" type="button" data-i18n="celebrate.btn">🎉 欢庆并继续游玩</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Almanac / Collection Encyclopedia Modal -->
+      <div id="almanac-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+        <div class="shop-dialog almanac-dialog">
+          <div class="shop-header almanac-header">
+            <div class="shop-title-wrap">
+              <span class="shop-badge">📖</span>
+              <div>
+                <h2 data-i18n="almanac.title">田园收集图鉴</h2>
+                <p class="shop-sub" data-i18n="almanac.sub">记录你在山谷中收获、烹饪、钓起与收集的每一件宝物</p>
+              </div>
+            </div>
+            <div class="shop-header-right">
+              <div class="craft-resources-bar" id="almanac-gold-chance">★ 20%</div>
+              <button id="btn-almanac-close" class="close-btn" type="button" aria-label="Close">✕</button>
+            </div>
+          </div>
+
+          <div class="almanac-top-bar">
+            <div class="almanac-progress-row">
+              <strong id="almanac-progress-text">0 / 44 (0%)</strong>
+              <div class="almanac-progress-track">
+                <div id="almanac-progress-fill" class="almanac-progress-fill" style="width: 0%"></div>
+              </div>
+            </div>
+            <div id="almanac-milestones" class="almanac-milestones"></div>
+          </div>
+
+          <div id="almanac-tabs" class="shop-tabs"></div>
+
+          <div class="shop-panel">
+            <div id="almanac-grid" class="almanac-grid"></div>
           </div>
         </div>
       </div>

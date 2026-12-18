@@ -1,4 +1,11 @@
-export type CropId = 'wheat' | 'cabbage' | 'pumpkin' | 'tomato' | 'carrot';
+export type CropId =
+  | 'wheat'
+  | 'cabbage'
+  | 'pumpkin'
+  | 'tomato'
+  | 'carrot'
+  | 'watermelon'
+  | 'corn';
 
 export interface CropConfig {
   id: CropId;
@@ -12,10 +19,20 @@ export interface CropConfig {
   stageTargetHeights: number[];
   /** Optional multi-instance cluster offsets inside a 2x2 soil tile for crops that look nicer as a patch */
   clusterOffsets?: Array<[number, number]>;
+  /** Optional Town Restoration stage required before seeds unlock in shop */
+  requiresRestorationStage?: number;
   description: string;
 }
 
-export const CROP_ORDER: CropId[] = ['wheat', 'cabbage', 'pumpkin', 'tomato', 'carrot'];
+export const CROP_ORDER: CropId[] = [
+  'wheat',
+  'cabbage',
+  'pumpkin',
+  'tomato',
+  'carrot',
+  'watermelon',
+  'corn',
+];
 
 export const CROPS: Record<CropId, CropConfig> = {
   wheat: {
@@ -119,6 +136,48 @@ export const CROPS: Record<CropId, CropConfig> = {
       [0.36, 0.34],
     ],
     description: '清脆甘甜的田园根茎，四阶段清晰生长。',
+  },
+  watermelon: {
+    id: 'watermelon',
+    name: '西瓜',
+    englishName: 'Watermelon',
+    icon: '🍉',
+    seedPrice: 55,
+    sellPrice: 165,
+    daysToMature: 4,
+    stageModels: [
+      'assets/crops_fbx/Watermelon_1.fbx',
+      'assets/crops_fbx/Watermelon_2.fbx',
+      'assets/crops_fbx/Watermelon_3.fbx',
+      'assets/crops_fbx/Watermelon_4.fbx',
+    ],
+    stageTargetHeights: [0.3, 0.52, 0.72, 0.92],
+    requiresRestorationStage: 1,
+    description: '小镇阶段 1 解锁的高价夏日甜瓜，成熟后硕大甘甜。',
+  },
+  corn: {
+    id: 'corn',
+    name: '玉米',
+    englishName: 'Corn',
+    icon: '🌽',
+    seedPrice: 45,
+    sellPrice: 135,
+    daysToMature: 3,
+    stageModels: [
+      'assets/crops_fbx/Corn_1.fbx',
+      'assets/crops_fbx/Corn_2.fbx',
+      'assets/crops_fbx/Corn_3.fbx',
+      'assets/crops_fbx/Corn_4.fbx',
+    ],
+    stageTargetHeights: [0.38, 0.72, 1.05, 1.38],
+    clusterOffsets: [
+      [-0.36, -0.34],
+      [0.36, -0.32],
+      [-0.34, 0.36],
+      [0.36, 0.34],
+    ],
+    requiresRestorationStage: 1,
+    description: '小镇阶段 1 解锁的金黄玉米，高挑饱满、收益丰厚。',
   },
 };
 

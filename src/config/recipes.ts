@@ -1,12 +1,24 @@
 export type ToolUpgradeKey = 'hoe' | 'axe' | 'pickaxe';
 export type FacilityKey = 'barrel' | 'farmExpanded';
+export type SprinklerKind = 'basic' | 'quality';
 export type RecipeCategory = 'upgrade' | 'facility';
 export type RecipeId =
   | 'upgrade_hoe'
   | 'upgrade_axe'
   | 'upgrade_pickaxe'
   | 'build_barrel'
-  | 'expand_farm';
+  | 'expand_farm'
+  | 'craft_sprinkler_basic'
+  | 'craft_sprinkler_quality';
+
+/** Gold Star quality probabilities & bonuses */
+export const GOLD_BASE_CHANCE = 0.2;
+export const GOLD_COZY_THRESHOLD = 50;
+export const GOLD_COZY_BONUS = 0.05;
+export const GOLD_TOOL_BONUS = 0.05;
+export const GOLD_ALMANAC_BONUS = 0.05;
+export const GOLD_PRICE_MULTIPLIER = 1.5;
+export const GOLD_STAMINA_MULTIPLIER = 1.3;
 
 export interface ResourceCost {
   wood: number;
@@ -25,6 +37,8 @@ export interface RecipeConfig {
   iconEmoji?: string;
   toolKey?: ToolUpgradeKey;
   facilityKey?: FacilityKey;
+  sprinklerKind?: SprinklerKind;
+  repeatable?: boolean;
 }
 
 export const MALT_DRINK_WHEAT_COST = 2;
@@ -87,6 +101,28 @@ export const RECIPES: RecipeConfig[] = [
     cost: { wood: 15, stone: 10, gold: 120 },
     iconEmoji: '🌾',
     facilityKey: 'farmExpanded',
+  },
+  {
+    id: 'craft_sprinkler_basic',
+    category: 'facility',
+    name: '基础洒水器',
+    subtitle: '十字 4 格自动浇灌',
+    effectText: '每天早上自动浇灌自身上下左右 4 格农田（可重复制造）',
+    cost: { wood: 6, stone: 8, gold: 50 },
+    iconEmoji: '🚿',
+    sprinklerKind: 'basic',
+    repeatable: true,
+  },
+  {
+    id: 'craft_sprinkler_quality',
+    category: 'facility',
+    name: '高级洒水器',
+    subtitle: '3×3 八格自动浇灌',
+    effectText: '每天早上自动浇灌自身周围 3×3 共 8 格农田（可重复制造）',
+    cost: { wood: 10, stone: 15, gold: 150 },
+    iconEmoji: '✨',
+    sprinklerKind: 'quality',
+    repeatable: true,
   },
 ];
 
