@@ -30,6 +30,7 @@ import {
 import { AudioManager } from '../core/AudioManager';
 import { EconomySystem } from '../systems/EconomySystem';
 import type { DayTimeDisplay } from '../systems/DayNightSystem';
+import type { WeatherType } from '../systems/WeatherSystem';
 import { SettingsManager } from '../systems/SettingsManager';
 import { getRegionName, REGIONS, type RegionId } from '../world/OpenWorldRegions';
 import {
@@ -97,6 +98,7 @@ export interface HUDCallbacks {
   onEatDish: (dishId: DishId) => void;
   onSubmitOrder: (orderId: string) => void;
   onFastForwardTime?: () => void;
+  onToggleWeather?: () => void;
   onToggleDecorateMode?: () => void;
   onSelectDecorateFurniture?: (id: FurnitureId | null) => void;
   onFastTravel?: (regionId: RegionId) => void;
@@ -140,6 +142,9 @@ export class HUD {
   private readonly elDayText = document.getElementById('hud-day-text')!;
   private readonly elTimeIcon = document.getElementById('hud-time-icon')!;
   private readonly elTime = document.getElementById('hud-time')!;
+  private readonly elWeatherBadge = document.getElementById('hud-weather-badge')!;
+  private readonly elWeatherToggle = document.getElementById('btn-weather-toggle')!;
+  private readonly elOrdersWeatherBanner = document.getElementById('orders-weather-banner')!;
   private readonly elBtnSleep = document.getElementById('btn-sleep')!;
   private readonly elGoldPill = document.getElementById('hud-gold-pill')!;
   private readonly elStaminaPill = document.getElementById('hud-stamina-pill')!;
@@ -221,7 +226,13 @@ export class HUD {
   private readonly elSettingsModal = document.getElementById('settings-modal')!;
   private readonly elVolumeSlider = document.getElementById('setting-volume') as HTMLInputElement;
   private readonly elVolumeVal = document.getElementById('setting-volume-val')!;
+  private readonly elBgmSlider = document.getElementById('setting-bgm-volume') as HTMLInputElement;
+  private readonly elBgmVal = document.getElementById('setting-bgm-val')!;
+  private readonly elAmbientSlider = document.getElementById('setting-ambient-volume') as HTMLInputElement;
+  private readonly elAmbientVal = document.getElementById('setting-ambient-val')!;
   private readonly elMuteToggle = document.getElementById('setting-mute-toggle')!;
+  private currentWeather: WeatherType = 'sunny';
+  private tomorrowWeather: WeatherType = 'sunny';
   private readonly elShadowsToggle = document.getElementById('setting-shadows-toggle')!;
   private readonly elMinimapToggle = document.getElementById('setting-minimap-toggle')!;
   private readonly elLabelsToggle = document.getElementById('setting-labels-toggle')!;
@@ -253,6 +264,7 @@ export class HUD {
       applyDataI18n();
       this.refresh();
       this.renderSettingsModal();
+      this.updateWeatherDisplay(this.currentWeather, this.tomorrowWeather);
       if (this.travelOpen) this.renderTravelGrid();
       this.setIndoorState(this.isIndoors, this.decorateMode);
     });
@@ -543,6 +555,34 @@ export class HUD {
     this.elBtnSleep.classList.toggle('sleep-prompt', display.isLateNight);
   }
 
+  public updateWeatherDisplay(current: WeatherType, tomorrow: WeatherType): void {
+    this.currentWeather = current;
+    this.tomorrowWeather = tomorrow;
+
+    const todayIcon = current === 'rainy' ? '🌧️' : '☀️';
+    const tomIcon = tomorrow === 'rainy' ? '🌧️' : '☀️';
+    const todayName = t(current === 'rainy' ? 'weather.rainy' : 'weather.sunny');
+    const tomName = t(tomorrow === 'rainy' ? 'weather.rainy' : 'weather.sunny');
+
+    this.elWeatherBadge.textContent = todayIcon;
+    this.elWeatherBadge.classList.toggle('rainy', current === 'rainy');
+    this.elWeatherBadge.title = t('weather.tooltip', {
+      today: `${todayIcon} ${todayName}`,
+      tomorrow: `${tomIcon} ${tomName}`,
+    });
+    this.elWeatherToggle.textContent = current === 'rainy' ? '☀️' : '🌧️';
+    this.elOrdersWeatherBanner.textContent = t('weather.forecastBanner', {
+      icon: tomIcon,
+      weather: tomName,
+    });
+  }
+
+  public showTomorrowForecastToast(): void {
+    const tomIcon = this.tomorrowWeather === 'rainy' ? '🌧️' : '☀️';
+    const tomName = t(this.tomorrowWeather === 'rainy' ? 'weather.rainy' : 'weather.sunny');
+    this.showToast(t('weather.forecastToast', { icon: tomIcon, weather: tomName }), 3200);
+  }
+
   public updateMinimap(playerX: number, playerZ: number, playerYaw: number, indoors: boolean): void {
     const show = !indoors && this.settings.get().showMinimap;
     this.elMinimapWrap.classList.toggle('hidden', !show);
@@ -704,6 +744,10 @@ export class HUD {
     });
     this.elVolumeSlider.value = String(s.sfxVolume);
     this.elVolumeVal.textContent = `${s.sfxVolume}%`;
+    this.elBgmSlider.value = String(s.bgmVolume);
+    this.elBgmVal.textContent = `${s.bgmVolume}%`;
+    this.elAmbientSlider.value = String(s.ambientVolume);
+    this.elAmbientVal.textContent = `${s.ambientVolume}%`;
 
     const setToggle = (btn: HTMLElement, on: boolean) => {
       btn.classList.toggle('active', on);
@@ -784,6 +828,22 @@ export class HUD {
       this.audio.playClick();
     });
 
+    this.elBgmSlider.addEventListener('input', () => {
+      const val = Number(this.elBgmSlider.value);
+      this.settings.update({ bgmVolume: val, muted: val > 0 ? false : this.settings.get().muted });
+    });
+    this.elBgmSlider.addEventListener('change', () => {
+      this.audio.playClick();
+    });
+
+    this.elAmbientSlider.addEventListener('input', () => {
+      const val = Number(this.elAmbientSlider.value);
+      this.settings.update({ ambientVolume: val, muted: val > 0 ? false : this.settings.get().muted });
+    });
+    this.elAmbientSlider.addEventListener('change', () => {
+      this.audio.playClick();
+    });
+
     this.elMuteToggle.addEventListener('click', () => {
       const next = !this.settings.get().muted;
       this.settings.update({ muted: next });
@@ -852,6 +912,16 @@ export class HUD {
     document.getElementById('btn-time-skip')?.addEventListener('click', () => {
       this.audio.playClick();
       this.callbacks.onFastForwardTime?.();
+    });
+
+    this.elWeatherToggle.addEventListener('click', () => {
+      this.audio.playClick();
+      this.callbacks.onToggleWeather?.();
+    });
+
+    this.elWeatherBadge.addEventListener('click', () => {
+      this.audio.playClick();
+      this.showTomorrowForecastToast();
     });
 
     this.elTabBuy.addEventListener('click', () => {

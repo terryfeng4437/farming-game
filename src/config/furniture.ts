@@ -37,7 +37,7 @@ export interface FurnitureConfig {
   fitMode: 'height' | 'width' | 'max';
   isRug?: boolean;
   hasLight?: boolean;
-  interactRole?: 'bed' | 'stove';
+  interactRole?: 'bed' | 'stove' | 'weather';
   /** Shown in Furniture Catalog shop */
   purchasable: boolean;
   description: string;
@@ -295,6 +295,7 @@ export const FURNITURE: Record<FurnitureId, FurnitureConfig> = {
     sizeZ: 1,
     targetSize: 2.0,
     fitMode: 'height',
+    interactRole: 'weather',
     purchasable: true,
     description: '晚上看看天气预报和田园节目。',
   },
@@ -351,6 +352,7 @@ export const FURNITURE: Record<FurnitureId, FurnitureConfig> = {
     sizeZ: 1,
     targetSize: 1.15,
     fitMode: 'height',
+    interactRole: 'weather',
     purchasable: true,
     description: '播放轻柔乡村民谣的木壳老式收音机。',
   },

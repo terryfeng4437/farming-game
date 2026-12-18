@@ -141,6 +141,14 @@ export class DayNightSystem {
 
   private readonly tmpColor = new THREE.Color();
   private readonly tmpPos = new THREE.Vector3();
+  private readonly rainSkyDay = new THREE.Color(0x8ea2b8);
+  private readonly rainFogDay = new THREE.Color(0x98aab8);
+  private readonly rainSkyNight = new THREE.Color(0x1f2740);
+  private readonly rainFogNight = new THREE.Color(0x252e4a);
+  private readonly rainSunTint = new THREE.Color(0xb8cbe0);
+  private readonly rainHemiSky = new THREE.Color(0x9db0c4);
+  private readonly rainHemiGround = new THREE.Color(0x47663c);
+  private rainFactor = 0;
   private shadowCenterX = 0;
   private shadowCenterZ = 0;
 
@@ -231,6 +239,13 @@ export class DayNightSystem {
     this.sunLight.target.updateMatrixWorld();
   }
 
+  public setRainFactor(factor: number): void {
+    const clamped = THREE.MathUtils.clamp(factor, 0, 1);
+    if (Math.abs(clamped - this.rainFactor) < 0.001) return;
+    this.rainFactor = clamped;
+    this.applyLighting();
+  }
+
   public update(dt: number, paused: boolean): void {
     if (!paused && this.hour < DAY_END_HOUR) {
       this.hour = Math.min(DAY_END_HOUR, this.hour + dt * GAME_HOURS_PER_REAL_SECOND);
@@ -273,6 +288,20 @@ export class DayNightSystem {
     this.fillLight.intensity = THREE.MathUtils.lerp(k0.fillIntensity, k1.fillIntensity, t);
 
     this.tmpColor.copy(k0.skyBg).lerp(k1.skyBg, t);
+
+    const rf = this.rainFactor;
+    if (rf > 0.001) {
+      const nightMix = this.getNightLightFactor();
+      this.sunLight.color.lerp(this.rainSunTint, rf * 0.55);
+      this.sunLight.intensity *= 1 - rf * 0.52;
+      this.hemiLight.color.lerp(this.rainHemiSky, rf * 0.58);
+      this.hemiLight.groundColor.lerp(this.rainHemiGround, rf * 0.45);
+      this.hemiLight.intensity *= 1 - rf * 0.14;
+
+      const targetRainSky = this.rainSkyDay.clone().lerp(this.rainSkyNight, nightMix);
+      this.tmpColor.lerp(targetRainSky, rf * 0.72);
+    }
+
     if (this.scene.background instanceof THREE.Color) {
       this.scene.background.copy(this.tmpColor);
     } else {
@@ -281,6 +310,13 @@ export class DayNightSystem {
 
     if (this.scene.fog instanceof THREE.Fog) {
       this.scene.fog.color.copy(k0.fogColor).lerp(k1.fogColor, t);
+      if (rf > 0.001) {
+        const nightMix = this.getNightLightFactor();
+        const targetRainFog = this.rainFogDay.clone().lerp(this.rainFogNight, nightMix);
+        this.scene.fog.color.lerp(targetRainFog, rf * 0.75);
+      }
+      this.scene.fog.near = THREE.MathUtils.lerp(40, 24, rf);
+      this.scene.fog.far = THREE.MathUtils.lerp(88, 66, rf);
     }
   }
 }

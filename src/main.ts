@@ -19,10 +19,13 @@ import {
 } from './config/recipes';
 import { AssetManager } from './core/AssetManager';
 import { AudioManager } from './core/AudioManager';
+import { SoundscapeManager } from './core/SoundscapeManager';
 import { EconomySystem, type EconomyState } from './systems/EconomySystem';
 import { DayNightSystem } from './systems/DayNightSystem';
+import { WeatherSystem, type WeatherType } from './systems/WeatherSystem';
 import { FeedbackSystem } from './systems/FeedbackSystem';
 import { SettingsManager } from './systems/SettingsManager';
+import { WorldAmbientAnimator } from './world/WorldAmbientAnimator';
 import { FarmWorld, type CircleCollider, type WorldInteractType } from './world/FarmWorld';
 import {
   getRegionName,
@@ -51,6 +54,8 @@ interface SavePayload {
   economy: Partial<EconomyState>;
   plots: SerializedPlot[];
   foraging?: SerializedForagingNode[];
+  weather?: WeatherType;
+  tomorrowWeather?: WeatherType;
   muted: boolean;
   activeSlot: HotbarSlotId;
 }
@@ -64,9 +69,12 @@ class CozyFarmGame {
   private readonly settings = new SettingsManager();
   private readonly assetManager = new AssetManager();
   private readonly audio: AudioManager;
+  private readonly soundscape: SoundscapeManager;
   private readonly economy = new EconomySystem();
   private readonly feedback: FeedbackSystem;
   private readonly dayNight: DayNightSystem;
+  private readonly weather = new WeatherSystem();
+  private readonly worldAmbient = new WorldAmbientAnimator();
 
   private sunLight!: THREE.DirectionalLight;
   private hemiLight!: THREE.HemisphereLight;
@@ -117,6 +125,11 @@ class CozyFarmGame {
     this.canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
     const initSettings = this.settings.get();
     this.audio = new AudioManager(initSettings.muted, initSettings.sfxVolume / 100);
+    this.soundscape = new SoundscapeManager(
+      initSettings.muted,
+      initSettings.bgmVolume / 100,
+      initSettings.ambientVolume / 100
+    );
 
     this.renderer = new THREE.WebGLRenderer({
       canvas: this.canvas,
@@ -165,6 +178,8 @@ class CozyFarmGame {
     this.outdoorRoot.add(this.farmGrid.group);
     this.outdoorRoot.add(this.foraging.group);
     this.outdoorRoot.add(this.animals.group);
+    this.outdoorRoot.add(this.weather.group);
+    this.outdoorRoot.add(this.worldAmbient.group);
     this.interiorRoot.add(this.interiorWorld.group);
     this.scene.add(this.player.group);
     this.scene.add(this.feedback.group);
@@ -197,6 +212,9 @@ class CozyFarmGame {
       },
       onFastForwardTime: () => {
         this.handleFastForwardTime();
+      },
+      onToggleWeather: () => {
+        this.handleToggleWeather();
       },
       onToggleDecorateMode: () => {
         this.toggleDecorateMode();
@@ -232,10 +250,14 @@ class CozyFarmGame {
     const s = this.settings.get();
     this.audio.setMuted(s.muted);
     this.audio.setMasterVolume(s.sfxVolume / 100);
+    this.soundscape.setVolumes(s.bgmVolume / 100, s.ambientVolume / 100, s.muted);
 
     this.renderer.shadowMap.enabled = s.shadows;
     this.sunLight.castShadow = s.shadows;
     this.renderer.shadowMap.needsUpdate = true;
+
+    this.weather.setLowQuality(!s.shadows);
+    this.worldAmbient.setLowQuality(!s.shadows);
 
     this.farmWorld.setWorldLabelsVisible(s.showWorldLabels);
     this.openWorld.setWorldLabelsVisible(s.showWorldLabels);
@@ -300,6 +322,8 @@ class CozyFarmGame {
       this.player.build(),
     ]);
     this.openWorld.refreshDailyPickups();
+    this.worldAmbient.registerSwayTargets(this.farmWorld.swayTargets);
+    this.worldAmbient.registerSwayTargets(this.openWorld.swayTargets);
 
     const previews = await renderDishPreviews(this.assetManager);
     this.hud.setDishPreviews(previews);
@@ -308,6 +332,10 @@ class CozyFarmGame {
     await this.interiorWorld.syncPlacedFurniture(this.economy.getState().placedFurniture);
     this.syncWorldWithEconomy();
     this.applySettings();
+    this.hud.updateWeatherDisplay(this.weather.getWeather(), this.weather.getTomorrowWeather());
+    if (this.weather.isRainy()) {
+      this.farmGrid.waterAllActivePlots();
+    }
     this.syncHeldTool(this.hud.getActiveSlot());
     this.updateCamera(1);
 
@@ -451,6 +479,18 @@ class CozyFarmGame {
       }),
       2000
     );
+  }
+
+  private handleToggleWeather(): void {
+    const next = this.weather.toggleWeather();
+    this.hud.updateWeatherDisplay(next, this.weather.getTomorrowWeather());
+    if (next === 'rainy') {
+      this.farmGrid.waterAllActivePlots();
+      this.hud.showToast(t('weather.toggledRainy'), 2600);
+    } else {
+      this.hud.showToast(t('weather.toggledSunny'), 2200);
+    }
+    this.saveGame();
   }
 
   private async enterHouse(): Promise<void> {
@@ -695,6 +735,7 @@ class CozyFarmGame {
 
     const unlockOnce = () => {
       this.audio.unlock();
+      this.soundscape.unlock();
       window.removeEventListener('pointerdown', unlockOnce);
       window.removeEventListener('keydown', unlockOnce);
     };
@@ -797,6 +838,10 @@ class CozyFarmGame {
         e.preventDefault();
         this.audio.playClick();
         this.handleFastForwardTime();
+      } else if (e.code === 'KeyU') {
+        e.preventDefault();
+        this.audio.playClick();
+        this.handleToggleWeather();
       }
     });
   }
@@ -1275,7 +1320,7 @@ class CozyFarmGame {
       true
     );
     if (furnHits.length > 0) {
-      const role = furnHits[0].object.userData.interactRole as 'bed' | 'stove' | undefined;
+      const role = furnHits[0].object.userData.interactRole as 'bed' | 'stove' | 'weather' | undefined;
       if (role === 'bed') {
         this.canvas.style.cursor = 'pointer';
         this.hud.setContextHint(t('hint.indoorBed'));
@@ -1284,6 +1329,11 @@ class CozyFarmGame {
       if (role === 'stove') {
         this.canvas.style.cursor = 'pointer';
         this.hud.setContextHint(t('hint.indoorStove'));
+        return;
+      }
+      if (role === 'weather') {
+        this.canvas.style.cursor = 'pointer';
+        this.hud.setContextHint(t('hint.indoorWeather'));
         return;
       }
     }
@@ -1307,6 +1357,10 @@ class CozyFarmGame {
       }
       if (role === 'stove') {
         this.hud.setContextHint(t('hint.indoorStove'));
+        return;
+      }
+      if (role === 'weather') {
+        this.hud.setContextHint(t('hint.indoorWeather'));
         return;
       }
     }
@@ -1397,6 +1451,13 @@ class CozyFarmGame {
           });
           return;
         }
+        if (role === 'weather') {
+          this.player.moveAndExecute(entry.mesh.position, 2.8, () => {
+            this.audio.playClick();
+            this.hud.showTomorrowForecastToast();
+          });
+          return;
+        }
       }
     }
   }
@@ -1436,6 +1497,9 @@ class CozyFarmGame {
         this.promptBedSleep();
       } else if (role === 'stove') {
         this.hud.openCook();
+      } else if (role === 'weather') {
+        this.audio.playClick();
+        this.hud.showTomorrowForecastToast();
       }
     }
   }
@@ -1608,6 +1672,11 @@ class CozyFarmGame {
       this.player.triggerToolAnimation('swing');
       this.feedback.triggerCameraShake(0.08, 0.11);
       await Promise.all(emptyTargets.map((p) => this.farmGrid.tillPlot(p, true)));
+      if (this.weather.isRainy()) {
+        for (const p of emptyTargets) {
+          this.farmGrid.waterPlot(p, false);
+        }
+      }
       this.audio.playTill();
       this.feedback.spawnWorldText(
         floatOrigin,
@@ -1728,6 +1797,11 @@ class CozyFarmGame {
       this.scene.fog = null;
     }
     await this.farmGrid.advanceNight();
+    const todayWeather = this.weather.advanceDay();
+    if (todayWeather === 'rainy') {
+      this.farmGrid.waterAllActivePlots();
+    }
+    this.hud.updateWeatherDisplay(todayWeather, this.weather.getTomorrowWeather());
     this.foraging.advanceNight();
     this.openWorld.refreshDailyPickups();
     this.syncWorldWithEconomy();
@@ -1738,7 +1812,11 @@ class CozyFarmGame {
 
     this.hud.setDayTransition(false);
     this.isSleeping = false;
-    this.hud.showToast(t('toast.morningSummary', { day: nextDay }), 3600);
+    if (todayWeather === 'rainy') {
+      this.hud.showToast(t('weather.rainAutoWater'), 4200);
+    } else {
+      this.hud.showToast(t('toast.morningSummary', { day: nextDay }), 3600);
+    }
   }
 
   private wait(ms: number): Promise<void> {
@@ -1747,11 +1825,14 @@ class CozyFarmGame {
 
   private saveGame(): void {
     try {
+      const wState = this.weather.serialize();
       const payload: SavePayload = {
-        version: 4,
+        version: 5,
         economy: this.economy.serialize(),
         plots: this.farmGrid.serialize(),
         foraging: this.foraging.serialize(),
+        weather: wState.current,
+        tomorrowWeather: wState.tomorrow,
         muted: this.settings.get().muted,
         activeSlot: this.hud.getActiveSlot(),
       };
@@ -1779,6 +1860,11 @@ class CozyFarmGame {
         await this.farmGrid.deserialize(data.plots);
       }
       this.foraging.deserialize(data.foraging);
+      this.weather.deserialize({
+        current: data.weather,
+        tomorrow: data.tomorrowWeather,
+      });
+      this.hud.updateWeatherDisplay(this.weather.getWeather(), this.weather.getTomorrowWeather());
       this.farmWorld.syncBarrelFacility(s.facilities.barrel, s.barrelState);
       this.farmWorld.syncMailboxAlert(this.economy.getPendingOrderCount());
       this.animals.syncCollected(s.collectedAnimals);
@@ -1793,6 +1879,8 @@ class CozyFarmGame {
     localStorage.removeItem(SAVE_STORAGE_KEY);
     this.economy.reset();
     this.dayNight.resetToMorning();
+    this.weather.resetToDay1();
+    this.hud.updateWeatherDisplay(this.weather.getWeather(), this.weather.getTomorrowWeather());
     this.farmGrid.setExpanded(false, false);
     await this.farmGrid.deserialize([]);
     this.foraging.deserialize([]);
@@ -1860,23 +1948,37 @@ class CozyFarmGame {
       this.isTransitioningScene ||
       (this.isIndoors && this.interiorWorld.isDecorateMode());
 
+    this.weather.update(dt, this.player.position, this.isIndoors);
+    const rainFactor = this.weather.getRainFactor();
+
     if (!this.isIndoors) {
+      this.dayNight.setRainFactor(rainFactor);
       this.dayNight.update(dt, inputBlocked);
       this.dayNight.setShadowCenter(this.player.position.x, this.player.position.z);
     }
     const timeDisplay = this.dayNight.getDisplay();
     this.hud.updateTimeDisplay(timeDisplay);
 
+    this.soundscape.update(dt, {
+      rainFactor,
+      hour: timeDisplay.hour,
+      isIndoors: this.isIndoors,
+      playerX: this.player.position.x,
+      playerZ: this.player.position.z,
+    });
+
     this.player.update(dt, this.cameraYaw, this.getCombinedColliders(), inputBlocked);
 
     if (this.isIndoors) {
       this.interiorWorld.update(dt);
     } else {
-      this.farmWorld.update(dt, timeDisplay.nightLightFactor);
+      this.farmWorld.setRainWetness(rainFactor);
+      this.farmWorld.update(dt, timeDisplay.nightLightFactor, rainFactor);
       this.openWorld.update(dt, timeDisplay.nightLightFactor);
-      this.farmGrid.update(dt);
+      this.farmGrid.update(dt, rainFactor);
       this.foraging.update(dt);
       this.animals.update(dt, this.player.position);
+      this.worldAmbient.update(dt, timeDisplay.hour, rainFactor, this.player.position);
     }
 
     this.feedback.update(dt);

@@ -138,6 +138,7 @@ export class OpenWorldRegions {
   public readonly interactables: OpenWorldInteractable[] = [];
   public readonly wildPickups: WildPickupNode[] = [];
   public readonly fishingSpotPosition = new THREE.Vector3(-40.0, 0, 0);
+  public readonly swayTargets: Array<{ obj: THREE.Object3D; strength: number }> = [];
 
   private readonly assetManager: AssetManager;
   private readonly nightLanterns: Array<{
@@ -720,6 +721,11 @@ export class OpenWorldRegions {
       if (rotY) scene.rotation.y = rotY;
       if (colliderRadius) {
         this.colliders.push({ x, z, radius: colliderRadius });
+      }
+      if (url.includes('Tree') || url.includes('tree-')) {
+        this.swayTargets.push({ obj: scene, strength: 0.02 });
+      } else if (url.includes('Bush')) {
+        this.swayTargets.push({ obj: scene, strength: 0.036 });
       }
       this.group.add(scene);
     } catch (err) {

@@ -36,7 +36,10 @@
             <strong id="hud-day-text">第 1 天</strong>
             <span class="res-divider">·</span>
             <strong id="hud-time">06:00</strong>
+            <span class="res-divider">·</span>
+            <button id="hud-weather-badge" class="weather-badge" type="button">☀️</button>
             <button id="btn-time-skip" class="mini-time-btn" type="button" data-i18n-title="hud.timeSkipTitle">+2h</button>
+            <button id="btn-weather-toggle" class="mini-time-btn" type="button" data-i18n-title="hud.weatherToggleTitle">🌧️</button>
           </div>
           <div class="wood-pill stat-pill gold-pill" id="hud-gold-pill" data-i18n-title="hud.goldTitle">
             <span class="pill-icon">🪙</span>
@@ -256,6 +259,7 @@
             </div>
           </div>
           <div class="shop-panel">
+            <div id="orders-weather-banner" class="weather-forecast-banner"></div>
             <div id="orders-list" class="orders-list"></div>
           </div>
         </div>
@@ -387,6 +391,20 @@
                 <div class="slider-wrap">
                   <input id="setting-volume" type="range" min="0" max="100" step="5" value="80" />
                   <strong id="setting-volume-val">80%</strong>
+                </div>
+              </div>
+              <div class="settings-row">
+                <label for="setting-bgm-volume" data-i18n="settings.bgmVolume">背景音乐音量 (BGM)</label>
+                <div class="slider-wrap">
+                  <input id="setting-bgm-volume" type="range" min="0" max="100" step="5" value="55" />
+                  <strong id="setting-bgm-val">55%</strong>
+                </div>
+              </div>
+              <div class="settings-row">
+                <label for="setting-ambient-volume" data-i18n="settings.ambientVolume">环境音效音量</label>
+                <div class="slider-wrap">
+                  <input id="setting-ambient-volume" type="range" min="0" max="100" step="5" value="65" />
+                  <strong id="setting-ambient-val">65%</strong>
                 </div>
               </div>
               <div class="settings-row">

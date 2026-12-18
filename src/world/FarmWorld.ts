@@ -128,6 +128,12 @@ export class FarmWorld {
   private worldLabelsVisible = true;
   private elapsed = 0;
 
+  private groundMat: THREE.MeshStandardMaterial | null = null;
+  private yardMat: THREE.MeshStandardMaterial | null = null;
+  private readonly baseGroundColor = new THREE.Color(0x7cb857);
+  private readonly baseYardColor = new THREE.Color(0x86c25f);
+  public readonly swayTargets: Array<{ obj: THREE.Object3D; strength: number }> = [];
+
   constructor(assetManager: AssetManager) {
     this.assetManager = assetManager;
     this.group.name = 'FarmWorld';
@@ -141,6 +147,7 @@ export class FarmWorld {
       roughness: 0.94,
       metalness: 0.0,
     });
+    this.groundMat = groundMat;
     const ground = new THREE.Mesh(groundGeo, groundMat);
     ground.rotation.x = -Math.PI / 2;
     ground.position.y = 0;
@@ -154,6 +161,7 @@ export class FarmWorld {
       roughness: 0.95,
       metalness: 0.0,
     });
+    this.yardMat = yardMat;
     const yard = new THREE.Mesh(yardGeo, yardMat);
     yard.rotation.x = -Math.PI / 2;
     yard.position.y = 0.005;
@@ -536,6 +544,15 @@ export class FarmWorld {
 
           if (spec.colliderRadius) {
             this.colliders.push({ x: spec.x, z: spec.z, radius: spec.colliderRadius });
+          }
+
+          // Register foliage for gentle breeze sway
+          if (spec.url.includes('Tree') || spec.url.includes('Birch')) {
+            this.swayTargets.push({ obj: scene, strength: 0.018 });
+          } else if (spec.url.includes('Bush')) {
+            this.swayTargets.push({ obj: scene, strength: 0.032 });
+          } else if (spec.url.includes('Flower_') || spec.url.includes('Grass_')) {
+            this.swayTargets.push({ obj: scene, strength: 0.055 });
           }
 
           this.group.add(scene);
@@ -1071,11 +1088,24 @@ export class FarmWorld {
     }
   }
 
-  public update(dt: number, nightLightFactor = 0): void {
+  public setRainWetness(rainFactor: number): void {
+    const damp = 1 - rainFactor * 0.18;
+    const rough = THREE.MathUtils.lerp(0.94, 0.76, rainFactor);
+    if (this.groundMat) {
+      this.groundMat.color.copy(this.baseGroundColor).multiplyScalar(damp);
+      this.groundMat.roughness = rough;
+    }
+    if (this.yardMat) {
+      this.yardMat.color.copy(this.baseYardColor).multiplyScalar(damp);
+      this.yardMat.roughness = rough;
+    }
+  }
+
+  public update(dt: number, nightLightFactor = 0, rainFactor = 0): void {
     this.elapsed += dt;
 
     if (this.windmillBlades) {
-      this.windmillBlades.rotation.z -= dt * 0.55;
+      this.windmillBlades.rotation.z -= dt * (0.55 + rainFactor * 0.52);
     }
 
     this.updateCampfire(dt, nightLightFactor);

@@ -5,6 +5,8 @@ const SETTINGS_STORAGE_KEY = 'cozy_farm_settings';
 export interface GameSettings {
   language: Language;
   sfxVolume: number; // 0..100
+  bgmVolume: number; // 0..100
+  ambientVolume: number; // 0..100
   muted: boolean;
   shadows: boolean;
   showMinimap: boolean;
@@ -14,6 +16,8 @@ export interface GameSettings {
 const DEFAULT_SETTINGS: GameSettings = {
   language: 'zh',
   sfxVolume: 80,
+  bgmVolume: 55,
+  ambientVolume: 65,
   muted: false,
   shadows: true,
   showMinimap: true,
@@ -38,10 +42,14 @@ export class SettingsManager {
   }
 
   public update(patch: Partial<GameSettings>): void {
+    const clampPct = (val: number | undefined, fallback: number) =>
+      Math.max(0, Math.min(100, Math.round(val ?? fallback)));
     this.settings = {
       ...this.settings,
       ...patch,
-      sfxVolume: Math.max(0, Math.min(100, Math.round(patch.sfxVolume ?? this.settings.sfxVolume))),
+      sfxVolume: clampPct(patch.sfxVolume, this.settings.sfxVolume),
+      bgmVolume: clampPct(patch.bgmVolume, this.settings.bgmVolume),
+      ambientVolume: clampPct(patch.ambientVolume, this.settings.ambientVolume),
     };
     if (patch.language) {
       setLanguage(patch.language);
@@ -71,6 +79,14 @@ export class SettingsManager {
             typeof parsed.sfxVolume === 'number'
               ? Math.max(0, Math.min(100, Math.round(parsed.sfxVolume)))
               : DEFAULT_SETTINGS.sfxVolume,
+          bgmVolume:
+            typeof parsed.bgmVolume === 'number'
+              ? Math.max(0, Math.min(100, Math.round(parsed.bgmVolume)))
+              : DEFAULT_SETTINGS.bgmVolume,
+          ambientVolume:
+            typeof parsed.ambientVolume === 'number'
+              ? Math.max(0, Math.min(100, Math.round(parsed.ambientVolume)))
+              : DEFAULT_SETTINGS.ambientVolume,
           muted: typeof parsed.muted === 'boolean' ? parsed.muted : DEFAULT_SETTINGS.muted,
           shadows: typeof parsed.shadows === 'boolean' ? parsed.shadows : DEFAULT_SETTINGS.shadows,
           showMinimap:

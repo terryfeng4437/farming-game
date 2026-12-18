@@ -363,6 +363,18 @@ export class FarmGrid {
     return true;
   }
 
+  /** Automatically moisten all active tilled/planted plots on rainy days */
+  public waterAllActivePlots(): number {
+    let count = 0;
+    for (const plot of this.plots) {
+      if (!plot.active || plot.state === 'EMPTY' || plot.watered) continue;
+      plot.watered = true;
+      this.applySoilMoistureVisual(plot);
+      count++;
+    }
+    return count;
+  }
+
   public harvestPlot(plot: FarmPlot): CropId | null {
     if (!this.isPlotMature(plot) || !plot.cropId) return null;
     const harvestedId = plot.cropId;
@@ -573,7 +585,7 @@ export class FarmGrid {
     }
   }
 
-  public update(dt: number): void {
+  public update(dt: number, rainFactor = 0): void {
     this.elapsed += dt;
 
     if (this.hoveredPlots.length > 0) {
@@ -601,7 +613,7 @@ export class FarmGrid {
           halo.scale.set(s, s, 1);
         }
 
-        // Gentle periodic elastic breathing pulse on mature crops so ripe plots stand out immediately
+        // Gentle periodic elastic breathing pulse + breeze sway on mature crops
         if (plot.cropMesh) {
           const cycle = (this.elapsed + plot.index * 0.65) % 3.2;
           if (cycle < 0.52) {
@@ -611,6 +623,8 @@ export class FarmGrid {
           } else {
             plot.cropMesh.scale.set(1, 1, 1);
           }
+          const sway = Math.sin(this.elapsed * (1.7 + rainFactor * 0.9) + plot.index * 0.85);
+          plot.cropMesh.rotation.z = sway * (0.032 + rainFactor * 0.025);
         }
       }
     }
